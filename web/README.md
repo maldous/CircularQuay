@@ -40,9 +40,10 @@ npm run check
 npm test
 ```
 
-The syntax check covers all frontend JavaScript. Seven focused Node tests cover
+The syntax check covers all frontend JavaScript. Twelve focused Node tests cover
 HTTP privacy boundaries, JSON fidelity/duplicate handling, schema branch/type/
-reference rejection and control inventory reachability. These do not execute Go,
+reference rejection, policy/editor synchronization, numeric draft reindexing,
+conditional controls, seed validity and control inventory reachability. These do not execute Go,
 native workloads, real providers or the repository's production qualification.
 
 ## Local workbench
@@ -68,7 +69,13 @@ optional fields, enum/boolean selectors, references, numeric/path/text values,
 lists with order controls and arbitrary non-null values with explicit types.
 Progressive disclosure and path search expose advanced nested controls.
 
-The untouched imported source and proposed document are distinct. Rendering never
+The untouched imported source and proposed document are distinct. JSON/guided
+saves update a matching typed editor. A separate saved editor draft is retained
+with a notice; “Load saved policy” explicitly replaces it. Typed saves refresh
+the guided source/workload views. Discard persists the restored source across
+navigation and reload. Invalid numeric drafts follow moved list items, shift
+after removals and clear when their parent value is explicitly replaced.
+Rendering never
 adds defaults. Duplicate keys/malformed JSON reject before replacement. Unknown
 fields, explicit nulls, false and empty collections survive; unsupported content
 is reported and can be retained as an **invalid draft** without replacing the
@@ -109,7 +116,19 @@ Dock/Guided were structural preferences, not a claimed approved final
 layout. The pre-revision source is retained at
 `/tmp/cquay-frontend-before-workbench/web`.
 
+All 131 editable scalar controls were individually changed with exact whole-document
+comparisons on the deliberately invalid all-fields draft; six true constants
+remain single-choice controls. This proves editing fidelity, not every valid
+provider combination or native execution. The canonical Linux fixture also
+passed a fresh actual download/re-import/download semantic round trip.
+
 The retained coverage matrix distinguishes actual browser actions, rendered
 control reachability and remaining native/provider/public-preview gaps. Publication
 and integration remain coordinated with the source owner; this frontend never
 modifies backend, production or BAU state.
+
+Owner-led UIF handover must preserve this checkout/branch, pinned schema/example,
+loopback ports, browser-local drafts, Node 22+ dependency-free toolchain and
+synthetic-only adapters. Integration/publication stays with the implementation
+owner; existing evidence is under `output/playwright/`. No new lease, harness
+assignment, service exposure or production authority follows from the frontend.

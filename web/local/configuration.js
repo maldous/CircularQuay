@@ -1,4 +1,4 @@
-import { parseDocument, shape, validate, referenceErrors, schemaInventory } from './schema-tools.js';
+import { parseDocument, shape, validate, referenceErrors, schemaInventory, documentsEqual, reindexArrayInputs } from './schema-tools.js';
 const h = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clone = value => JSON.parse(JSON.stringify(value));
 const encode = key => key.replace(/~/g, '~0').replace(/\//g, '~1');
@@ -21,7 +21,7 @@ export async function configuration(root, state, hooks) {
   let section = 'sources';
   let search = '';
   let errors = [];
-  let message = 'No source/provider requests. All supported fields are available through typed controls.';
+  let message = documentsEqual(document, state.policy) ? 'No source/provider requests. All supported fields are available through typed controls.' : 'Editing a retained document that differs from the saved policy. Load saved policy explicitly to replace this editor document; no draft is silently discarded.';
   let dirty = false;
   const invalidControls = new Map();
   let showAbsent = false;
@@ -36,13 +36,18 @@ export async function configuration(root, state, hooks) {
   const change = () => { dirty = true; hooks.changed(true); check(); };
   const update = (pointer, value) => {
     const parts = keys(pointer); const key = parts.pop(); const target = parts.reduce((value, key) => value[key], document);
-    invalidControls.delete(pointer);
+    for (const path of invalidControls.keys()) if (path === pointer || path.startsWith(pointer + '/')) invalidControls.delete(path);
     Object.defineProperty(target, key, { value, writable: true, configurable: true, enumerable: true }); change();
   };
   const remove = pointer => {
     const parts = keys(pointer); const key = parts.pop(); const target = parts.reduce((value, key) => value[key], document);
     for (const path of invalidControls.keys()) if (path === pointer || path.startsWith(pointer + '/')) invalidControls.delete(path);
-    if (Array.isArray(target)) target.splice(Number(key), 1); else delete target[key]; change();
+    if (Array.isArray(target)) {
+      target.splice(Number(key), 1);
+      const parent = '/' + parts.map(encode).join('/');
+      reindexArrayInputs(invalidControls, parent, index => index === Number(key) ? null : index > Number(key) ? index - 1 : index);
+    } else delete target[key];
+    change();
   };
   const findSchema = pointer => {
     let s = schema; let node = document;
@@ -94,7 +99,7 @@ export async function configuration(root, state, hooks) {
     if (!root.isConnected || !location.hash.includes('configuration')) return;
     const selectedSchema = schema.properties[section] || {};
     const sections = { ...groups, ...Object.fromEntries(Object.keys(document).filter(key => !Object.hasOwn(groups, key)).map(key => [key, `Unsupported: ${key}`])) };
-    root.innerHTML = `<div class="configuration"><header class="cfg-header"><a class="wordmark" href="#/workbench">CircularQuay <span class="pronunciation">LOCAL CONFIGURATION</span></a><div><h1>Complete configuration</h1><p>Typed controls · proposed changes separate from untouched source · ${dirty ? 'unsaved' : 'saved / unchanged'}</p></div><span class="badge">NO NATIVE EXECUTION</span></header><div class="cfg-toolbar"><button data-cfg="load-linux">Load complete Linux example</button><button data-cfg="import" class="quiet">Import local JSON</button><button data-cfg="validate" class="quiet">Validate</button><button data-cfg="save">Save locally</button><button data-cfg="export" class="quiet">Export JSON</button><button data-cfg="discard" class="quiet">Discard proposal</button><button data-cfg="coverage" class="quiet">Schema coverage</button><a href="#/workbench">← Variable workbench</a></div><div class="cfg-message" role="status">${h(message)}</div><div class="cfg-layout"><aside class="cfg-sidebar"><label>Find field<input type="search" id="cfg-search" value="${h(search)}" placeholder="e.g. activation, timeout, DPoP"></label><nav aria-label="Configuration sections">${Object.entries(sections).map(([key, name]) => `<button data-cfg="section" data-section="${key}" ${section === key ? 'aria-current="page"' : ''}>${name}<small>${Object.hasOwn(document, key) ? 'configured' : 'absent'}</small></button>`).join('')}</nav><p>All platform target types are editable. Only local synthetic execution is available. Upcoming window/custody designs are in the workbench; they are not invented native schema fields.</p></aside><main class="cfg-content"><div class="cfg-section-head"><h2>${h(sections[section])}</h2><span>${Object.hasOwn(document, section) ? 'Present in proposal' : 'Absent · unchanged until explicitly added'}</span></div>${search ? `<p class="hint">Search applies to field paths in the selected section, including fields available through “Add supported field”.</p>` : ''}${Object.hasOwn(document, section) ? field(document[section], selectedSchema, `/${section}`, section) : `<div class="cfg-absent"><p>This optional section is absent. Rendering does not insert it.</p><button data-cfg="add-root" data-section="${section}">Add ${h(sections[section])}</button></div>`}<section class="cfg-errors" aria-label="Validation findings"><h2>${errors.length ? `${errors.length} validation finding(s)` : 'Validation'}</h2>${errors.length ? `<ul>${errors.slice(0, 80).map(e => `<li>${h(e)}</li>`).join('')}</ul>` : '<p>No browser schema findings in the last check. Full native protected-file, composition, provider and authorization checks remain required.</p>'}</section><details class="cfg-diff"><summary>Untouched source / proposed changes</summary><p>Untouched source remains in browser storage. No parser/renderer defaults are applied.</p><div class="cfg-two"><div><h3>Untouched source</h3><pre>${h(JSON.stringify(original, null, 2))}</pre></div><div><h3>Current proposal</h3><pre>${h(JSON.stringify(document, null, 2))}</pre></div></div></details></main></div><dialog id="cfg-dialog" aria-labelledby="cfg-dialog-title"></dialog></div>`;
+    root.innerHTML = `<div class="configuration"><header class="cfg-header"><a class="wordmark" href="#/workbench">CircularQuay <span class="pronunciation">LOCAL CONFIGURATION</span></a><div><h1>Complete configuration</h1><p>Typed controls · proposed changes separate from untouched source · ${dirty ? 'unsaved' : 'saved / unchanged'}</p></div><span class="badge">NO NATIVE EXECUTION</span></header><div class="cfg-toolbar"><button data-cfg="load-linux">Load complete Linux example</button><button data-cfg="load-policy" class="quiet">Load saved policy</button><button data-cfg="import" class="quiet">Import local JSON</button><button data-cfg="validate" class="quiet">Validate</button><button data-cfg="save">Save locally</button><button data-cfg="export" class="quiet">Export JSON</button><button data-cfg="discard" class="quiet">Discard proposal</button><button data-cfg="coverage" class="quiet">Schema coverage</button><a href="#/workbench">← Variable workbench</a></div><div class="cfg-message" role="status">${h(message)}</div><div class="cfg-layout"><aside class="cfg-sidebar"><label>Find field<input type="search" id="cfg-search" value="${h(search)}" placeholder="e.g. activation, timeout, DPoP"></label><nav aria-label="Configuration sections">${Object.entries(sections).map(([key, name]) => `<button data-cfg="section" data-section="${key}" ${section === key ? 'aria-current="page"' : ''}>${name}<small>${Object.hasOwn(document, key) ? 'configured' : 'absent'}</small></button>`).join('')}</nav><p>All platform target types are editable. Only local synthetic execution is available. Upcoming window/custody designs are in the workbench; they are not invented native schema fields.</p></aside><main class="cfg-content"><div class="cfg-section-head"><h2>${h(sections[section])}</h2><span>${Object.hasOwn(document, section) ? 'Present in proposal' : 'Absent · unchanged until explicitly added'}</span></div>${search ? `<p class="hint">Search applies to field paths in the selected section, including fields available through “Add supported field”.</p>` : ''}${Object.hasOwn(document, section) ? field(document[section], selectedSchema, `/${section}`, section) : `<div class="cfg-absent"><p>This optional section is absent. Rendering does not insert it.</p><button data-cfg="add-root" data-section="${section}">Add ${h(sections[section])}</button></div>`}<section class="cfg-errors" aria-label="Validation findings"><h2>${errors.length ? `${errors.length} validation finding(s)` : 'Validation'}</h2>${errors.length ? `<ul>${errors.slice(0, 80).map(e => `<li>${h(e)}</li>`).join('')}</ul>` : '<p>No browser schema findings in the last check. Full native protected-file, composition, provider and authorization checks remain required.</p>'}</section><details class="cfg-diff"><summary>Untouched source / proposed changes</summary><p>Untouched source remains in browser storage. No parser/renderer defaults are applied.</p><div class="cfg-two"><div><h3>Untouched source</h3><pre>${h(JSON.stringify(original, null, 2))}</pre></div><div><h3>Current proposal</h3><pre>${h(JSON.stringify(document, null, 2))}</pre></div></div></details></main></div><dialog id="cfg-dialog" aria-labelledby="cfg-dialog-title"></dialog></div>`;
     bind();
   }
   function bind() {
@@ -138,13 +143,16 @@ export async function configuration(root, state, hooks) {
   }
   async function action(name, attributes) {
     if (name === 'section') { section = attributes.section; search = ''; render(); }
-    else if (name === 'load-linux') {
+    else if (name === 'load-policy') {
+      if (dirty) { notify('Save or discard the current proposal before loading the saved policy.'); return; }
+      importText(JSON.stringify(state.policy));
+    } else if (name === 'load-linux') {
       if (dirty) { notify('Save or discard the current proposal before loading a different source.'); return; }
       try { const response = await fetch('/local/linux-example.json'); importText(await response.text()); }
       catch (error) { notify(error.message); }
     } else if (name === 'add-root') { update(`/${attributes.section}`, defaultValue(schema.properties[attributes.section])); openPaths.add(`/${attributes.section}`); render(); }
     else if (name === 'remove') { remove(attributes.pointer); render(); }
-    else if (name === 'move-up' || name === 'move-down') { const parts = keys(attributes.pointer); const index = Number(parts.pop()); const array = get(document, '/' + parts.map(encode).join('/')); const next = index + (name === 'move-up' ? -1 : 1); if (next >= 0 && next < array.length) { [array[index], array[next]] = [array[next], array[index]]; change(); render(); } }
+    else if (name === 'move-up' || name === 'move-down') { const parts = keys(attributes.pointer); const index = Number(parts.pop()); const parent = '/' + parts.map(encode).join('/'); const array = get(document, parent); const next = index + (name === 'move-up' ? -1 : 1); if (next >= 0 && next < array.length) { [array[index], array[next]] = [array[next], array[index]]; reindexArrayInputs(invalidControls, parent, current => current === index ? next : current === next ? index : current); change(); render(); } }
     else if (name === 'append') { const array = get(document, attributes.pointer); const s = shape(findSchema(attributes.pointer), schema); array.push(defaultValue(s.items || {})); change(); openPaths.add(`${attributes.pointer}/${array.length - 1}`); render(); }
     else if (name === 'replace-null') { update(attributes.pointer, defaultValue(findSchema(attributes.pointer))); render(); }
     else if (name === 'map-add') {

@@ -1,9 +1,64 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseDocument, validate, referenceErrors, schemaInventory } from './local/schema-tools.js';
+import { parseDocument, validate, referenceErrors, schemaInventory, replacePolicy, shape, reindexArrayInputs } from './local/schema-tools.js';
+import { model } from './local/model.js';
 const schema = JSON.parse(readFileSync(new URL('./local/policy-schema.json', import.meta.url)));
 const text = readFileSync(new URL('./local/linux-example.json', import.meta.url), 'utf8');
+
+test('fresh local demo policy satisfies the pinned browser schema without fabricated provider options', () => {
+  assert.deepEqual(validate(model.policy, schema), []);
+  assert.deepEqual(referenceErrors(model.policy), []);
+});
+
+test('a saved policy edit updates the typed editor without aliasing its untouched source', () => {
+  const original = parseDocument(text);
+  const state = { policy: structuredClone(original), nativeEditor: { original: structuredClone(original), document: structuredClone(original) } };
+  const edited = structuredClone(original);
+  edited.updates.minimum_version = '2.0.0';
+  assert.equal(replacePolicy(state, edited), false);
+  assert.deepEqual(state.policy, edited);
+  assert.deepEqual(state.nativeEditor.document, edited);
+  state.nativeEditor.document.updates.minimum_version = '3.0.0';
+  assert.equal(state.policy.updates.minimum_version, '2.0.0');
+  assert.equal(state.nativeEditor.original.updates.minimum_version, '2.0.0');
+});
+
+test('a separate invalid editor draft survives an edit to the saved policy', () => {
+  const original = parseDocument(text);
+  const draft = { ...structuredClone(original), future: { disabled: false, missing: null, empty: [] } };
+  const state = { policy: structuredClone(original), nativeEditor: { original: structuredClone(draft), document: structuredClone(draft) } };
+  const edited = structuredClone(original);
+  edited.updates.minimum_version = '2.0.0';
+  assert.equal(replacePolicy(state, edited), true);
+  assert.deepEqual(state.policy, edited);
+  assert.deepEqual(state.nativeEditor.document, draft);
+  assert.deepEqual(state.nativeEditor.original, draft);
+});
+
+test('alternative telemetry branches retain boolean controls while validation enforces the chosen shape', () => {
+  for (const name of ['observability', 'metricsSignal', 'tracesSignal']) {
+    const fields = shape(schema.$defs[name], schema).properties;
+    const enabled = shape(fields.enabled, schema);
+    assert.equal(enabled.type, 'boolean');
+    assert.equal(Object.hasOwn(enabled, 'const'), false);
+    assert.deepEqual(validate({ enabled: false }, schema.$defs[name], schema), []);
+  }
+  const active = parseDocument(text);
+  assert.deepEqual(validate(active, schema), []);
+  active.observability.enabled = false;
+  assert.ok(validate(active, schema).length, 'disabled telemetry cannot retain enabled-only fields');
+  active.observability = { enabled: false };
+  assert.deepEqual(validate(active, schema), []);
+});
+
+test('invalid numeric draft paths follow moved items and shift after an earlier item is removed', () => {
+  const inputs = new Map([['/values/0', '-'], ['/values/1/nested/2', '1e'], ['/other/0', 'unchanged']]);
+  reindexArrayInputs(inputs, '/values', index => index === 0 ? 1 : index === 1 ? 0 : index);
+  assert.deepEqual(Object.fromEntries(inputs), { '/values/1': '-', '/values/0/nested/2': '1e', '/other/0': 'unchanged' });
+  reindexArrayInputs(inputs, '/values', index => index === 0 ? null : index - 1);
+  assert.deepEqual(Object.fromEntries(inputs), { '/values/0': '-', '/other/0': 'unchanged' });
+});
 
 test('canonical Linux fixture retains all nested values through parse/save/export', () => {
   const original = JSON.parse(text);

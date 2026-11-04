@@ -7,9 +7,9 @@ export const model = {
   navigation: { Client: ['workbench', 'configuration', 'environments', 'sources', 'workloads', 'inheritance', 'policy', 'windows', 'custody', 'migration', 'fleet', 'integrations', 'telemetry', 'identity', 'settings'] },
   policy: {
     version: 1,
-    sources: { demo: { type: 'json', path: './synthetic-values.json', identity: 'none' } },
+    sources: { demo: { type: 'json', path: './synthetic-values.json' } },
     workloads: { studio: { mode: 'offline', environment: { APP_ENV: 'development' }, bindings: [{ name: 'DEMO_MESSAGE', source: 'demo', field: 'message' }] } },
-    grants: [], updates: { check: 'disabled' },
+    grants: [], updates: { check: 'never' },
   },
   collections: {
     environments: collection('Environments', 'Local context selection never establishes identity or permission. Switching context clears the simulated active generation.', [field('name', 'Environment'), field('profile', 'Local profile'), field('mode', 'Workload mode', 'select', ['offline', 'online', 'hybrid']), field('status', 'State', 'select', ['draft', 'validated', 'active'])], [

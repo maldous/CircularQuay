@@ -55,7 +55,7 @@ export function start(model) {
   // identity, fleet, hierarchy designs) never become invented native fields.
   function syncGuided(key, next, previous) {
     if (!local) return;
-    const policy = state.policy;
+    const policy = clone(state.policy);
     if (key === 'variables') {
       for (const workload of state.collections.workloads.rows) {
         const document = policy.workloads?.[workload.name];
@@ -79,8 +79,14 @@ export function start(model) {
       policy.sources ||= {};
       const original = previous ? policy.sources[previous.name] : null;
       if (previous) delete policy.sources[previous.name];
-      if (next) policy.sources[next.name] = { ...(original || {}), type: next.type, ...(['json', 'sops', 'env'].includes(next.type) ? { path: next.location } : { endpoint: next.location }), identity: ['json', 'env'].includes(next.type) ? 'none' : (original?.identity || 'token_file') };
+      if (next) {
+        const source = { ...(original || {}), type: next.type, ...(['json', 'sops', 'env'].includes(next.type) ? { path: next.location } : { endpoint: next.location }) };
+        if (next.type === 'json') delete source.identity;
+        else source.identity = next.type === 'env' ? 'none' : (original?.identity || 'token_file');
+        policy.sources[next.name] = source;
+      }
     }
+    if (['variables', 'workloads', 'sources'].includes(key)) model.replacePolicy(state, policy);
   }
   function refreshGuidedFromPolicy() {
     const context = state.context;
@@ -155,7 +161,7 @@ export function start(model) {
   }
 
   function identity() {
-    return `<div class="overview-grid"><article class="panel"><p class="eyebrow">CAPABILITY-AWARE IDENTITY</p><h2>Choose an integration intentionally.</h2><p>${local ? 'Demo entry needs no login. An end user’s source/provider credentials remain on their client.' : 'Demo presentation is not authentication. Real integrations must verify credentials, issuer/audience, tenant and server-issued capabilities.'}</p><form id="identity-form" class="stack"><label>Provider<select name="provider"><option>Demo OIDC</option><option>Netlify Identity (entitlement unverified)</option><option>Cloudflare verified issuer (not configured)</option><option>Unsupported provider</option></select></label><label>Issuer metadata URL<input type="url" name="issuer" placeholder="https://issuer.example.invalid/.well-known/openid-configuration" value="${html(state.issuer || '')}"></label><label>Client/application identifier<input name="client" value="${html(state.identityClient || '')}" placeholder="synthetic-public-client"></label><p>No credential fields. These endpoints are stored as demo metadata and are never fetched.</p><div class="actions"><button>Save demo setup</button>${button('Simulate connection', 'connect-identity', '', 'quiet')}${button('Disconnect demo', 'disconnect-identity', '', 'quiet')}</div></form></article><article class="panel"><p class="eyebrow">CONNECTION STATUS</p><h2 id="identity-status">${html(state.identity)}</h2><p>Supported states are not configured, connecting, demo, unsupported and error. Platform logos or paid hosting do not prove an entitled identity capability.</p><label>Exercise a result<select id="identity-result"><option>demo</option><option>error</option><option>unsupported</option><option>not configured</option></select></label><div class="callout">${local ? 'Always an end-user workspace. There is no client administrator role selector.' : 'Selected presentation: ' + html(persona) + '. No role change here confers actual access.'}</div><h3>Real integration prerequisites</h3><ul><li>Verified issuer, audience and client enrollment</li><li>Current tenant-bound server capabilities</li><li>Qualified MFA/possession and revocation</li><li>No shared human login for AI/service principals</li></ul></article></div>`;
+    return `<div class="overview-grid"><article class="panel"><p class="eyebrow">CAPABILITY-AWARE IDENTITY</p><h2>Choose an integration intentionally.</h2><p>${local ? 'Demo entry needs no login. An end user’s source/provider credentials remain on their client.' : 'Demo presentation is not authentication. Real integrations must verify credentials, issuer/audience, tenant and server-issued capabilities.'}</p><form id="identity-form" class="stack"><label>Provider<select name="provider">${['Demo OIDC', 'Netlify Identity (entitlement unverified)', 'Cloudflare verified issuer (not configured)', 'Unsupported provider'].map(provider => `<option ${state.identityProvider === provider ? 'selected' : ''}>${html(provider)}</option>`).join('')}</select></label><label>Issuer metadata URL<input type="url" name="issuer" placeholder="https://issuer.example.invalid/.well-known/openid-configuration" value="${html(state.issuer || '')}"></label><label>Client/application identifier<input name="client" value="${html(state.identityClient || '')}" placeholder="synthetic-public-client"></label><p>No credential fields. These endpoints are stored as demo metadata and are never fetched.</p><div class="actions"><button>Save demo setup</button>${button('Simulate connection', 'connect-identity', '', 'quiet')}${button('Disconnect demo', 'disconnect-identity', '', 'quiet')}</div></form></article><article class="panel"><p class="eyebrow">CONNECTION STATUS</p><h2 id="identity-status">${html(state.identity)}</h2><p>Supported states are not configured, connecting, demo, unsupported and error. Platform logos or paid hosting do not prove an entitled identity capability.</p><label>Exercise a result<select id="identity-result"><option>demo</option><option>error</option><option>unsupported</option><option>not configured</option></select></label><div class="callout">${local ? 'Always an end-user workspace. There is no client administrator role selector.' : 'Selected presentation: ' + html(persona) + '. No role change here confers actual access.'}</div><h3>Real integration prerequisites</h3><ul><li>Verified issuer, audience and client enrollment</li><li>Current tenant-bound server capabilities</li><li>Qualified MFA/possession and revocation</li><li>No shared human login for AI/service principals</li></ul></article></div>`;
   }
 
   function settings() {
@@ -220,7 +226,7 @@ export function start(model) {
 
   function checkPolicy(text) {
     if (text.length > 1024 * 1024) throw new Error('Document exceeds the 1 MiB limit.');
-    const value = JSON.parse(text);
+    const value = model.parseDocument(text);
     if (!value || Array.isArray(value) || typeof value !== 'object' || value.version !== 1) throw new Error('Policy must be an object with version 1.');
     const roots = ['version', 'sources', 'workloads', 'grants', 'mcp', 'repository', 'observability', 'updates', 'composition'];
     for (const key of Object.keys(value)) if (!roots.includes(key)) throw new Error(`Unknown root field: ${key}`);
@@ -241,7 +247,7 @@ export function start(model) {
   function render() {
     route = getRoute();
     applyTheme();
-    if (route === 'configuration' && local) { model.configuration(root, state, { save, exportJSON, changed: value => { dirty = value; } }); return; }
+    if (route === 'configuration' && local) { model.configuration(root, state, { save: () => { refreshGuidedFromPolicy(); save(); }, exportJSON, changed: value => { dirty = value; } }); return; }
     if (route === 'workbench' && local) { model.workbench(root, state, { save, exportJSON, reset: () => { location.hash = '#/settings'; }, changed: value => { dirty = value; } }); return; }
     if (route === 'landing') root.innerHTML = landing();
     else root.innerHTML = shell(route === 'overview' ? overview() : route === 'identity' ? identity() : route === 'settings' ? settings() : route === 'policy' && local ? policy() : state.collections[route] ? table(route) : `<article class="panel"><p>This route is unavailable.</p><a href="${link('overview')}">Return to overview</a></article>`);
@@ -325,7 +331,7 @@ export function start(model) {
     else if (name === 'event') { audit('Demo event', local ? 'local-workspace' : 'customer-1'); render(); }
     else if (name === 'validate-policy' || name === 'save-policy') {
       const result = document.querySelector('#policy-result');
-      try { const value = checkPolicy(draft); if (name === 'save-policy') { state.policy = value; refreshGuidedFromPolicy(); dirty = false; save(); } result.textContent = `${name === 'save-policy' ? 'Saved locally. Guided sources, workloads and bindings refreshed. ' : ''}Preliminary JSON/root/binding checks passed. Full native schema, composition, provider, permissions and trust validation have NOT run.`; result.className = 'result success'; }
+      try { const value = checkPolicy(draft); if (name === 'save-policy') { const retainedDraft = model.replacePolicy(state, value); refreshGuidedFromPolicy(); dirty = false; save(); if (retainedDraft) notify('Saved policy changed. Your separate complete-configuration draft is retained; use Load saved policy there to replace it explicitly.'); } result.textContent = `${name === 'save-policy' ? 'Saved locally. Guided sources, workloads and bindings refreshed. ' : ''}Preliminary JSON/root/binding checks passed. Full native schema, composition, provider, permissions and trust validation have NOT run.`; result.className = 'result success'; }
       catch (error) { result.textContent = error.message; result.className = 'result error'; }
     } else if (name === 'discard-policy') { dirty = false; render(); }
     else if (name === 'import-policy') document.querySelector('#policy-import').click();

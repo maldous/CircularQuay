@@ -45,9 +45,10 @@ export function shape(schema, root, seen = new Set()) {
   for (const branch of [...(schema.allOf || []), ...(schema.anyOf || []), ...(schema.oneOf || []), ...(schema.then ? [schema.then] : []), ...(schema.else ? [schema.else] : [])]) {
     const item = shape(branch, root, seen);
     for (const [key, child] of Object.entries(item.properties || {})) {
-      // Conditional branches often constrain only minItems/maxima. Keep the
-      // declared type/items/enum rather than replacing them with that fragment.
-      output.properties[key] = output.properties[key] ? { allOf: [output.properties[key], child] } : child;
+      // Branches constrain the complete document, not the available control.
+      // Intersecting alternative true/false constants here hides valid choices.
+      // Keep the base field declaration; validate() enforces each active branch.
+      if (!Object.hasOwn(output.properties, key)) output.properties[key] = child;
     }
     output.required.push(...(item.required || []));
     if (!output.type && item.type) output.type = item.type;
@@ -65,6 +66,31 @@ const equal = (a, b) => {
   if (a && b && typeof a === 'object' && typeof b === 'object') return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && equal(a[k], b[k]));
   return false;
 };
+export { equal as documentsEqual };
+
+// A separate saved editor draft must survive edits from another local surface.
+// When the editor still matches the accepted policy, move both views together.
+export function replacePolicy(state, next) {
+  const retainedDraft = Boolean(state.nativeEditor && !equal(state.nativeEditor.document, state.policy));
+  const copy = value => JSON.parse(JSON.stringify(value));
+  state.policy = copy(next);
+  if (!retainedDraft) state.nativeEditor = { original: copy(next), document: copy(next) };
+  return retainedDraft;
+}
+
+export function reindexArrayInputs(inputs, pointer, nextIndex) {
+  const prefix = pointer + '/';
+  const entries = [];
+  for (const [path, value] of inputs) {
+    if (!path.startsWith(prefix)) { entries.push([path, value]); continue; }
+    const [index, ...tail] = path.slice(prefix.length).split('/');
+    if (!/^(0|[1-9]\d*)$/.test(index)) { entries.push([path, value]); continue; }
+    const next = nextIndex(Number(index));
+    if (next !== null) entries.push([prefix + [next, ...tail].join('/'), value]);
+  }
+  inputs.clear();
+  for (const [path, value] of entries) inputs.set(path, value);
+}
 export function validate(value, schema, root = schema, path = '', depth = 0) {
   if (depth > 100) return [`${path}: schema depth exceeded`];
   if (schema === false) return [`${path}: unsupported field/value`];
