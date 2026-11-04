@@ -164,7 +164,15 @@ export async function configuration(root, state, hooks) {
       // Invalid/forward documents can be retained as drafts without falsely accepting them as policy.
       if (!errors.length) state.policy = clone(document);
       dirty = false; hooks.changed(false); hooks.save(); notify(errors.length ? 'Saved locally as an INVALID draft with all fields intact. Active native policy was not replaced.' : 'Saved locally. No native validation or activation occurred.');
-    } else if (name === 'discard') { invalidControls.clear(); document = clone(original); dirty = false; hooks.changed(false); check(); notify('Proposal discarded; untouched imported source restored exactly.'); }
+    } else if (name === 'discard') {
+      invalidControls.clear(); document = clone(original); check();
+      // Persist the restored document so navigation/reload cannot resurrect the
+      // discarded proposal. Invalid imported sources remain drafts only.
+      state.nativeEditor = { original: clone(original), document: clone(document) };
+      if (!errors.length) state.policy = clone(document);
+      dirty = false; hooks.changed(false); hooks.save();
+      notify('Proposal discarded; untouched imported source restored exactly and saved locally.');
+    }
     else if (name === 'export') { if (invalidControls.size) { notify('Correct or discard invalid numeric input before exporting.'); return; } hooks.exportJSON(document, 'cquay-local-configuration.json'); notify('Current proposal exported locally, including unsupported fields. No upload.'); }
     else if (name === 'coverage') { hooks.exportJSON({ schema: 'local/policy-schema.json', paths: schemaInventory(schema), runtimeQualification: false }, 'cquay-schema-control-coverage.json'); notify('Schema control inventory exported. This maps controls, not native runtime qualification.'); }
     else if (name === 'close') root.querySelector('#cfg-dialog').close();

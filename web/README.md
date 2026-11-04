@@ -22,10 +22,14 @@ One small Node process listens on two **loopback-only** ports:
 | Customer account | http://127.0.0.1:5180/#/account/overview |
 | Operator console | http://127.0.0.1:5180/#/operator/overview |
 
-Open these in a browser that can reach the Foo development host. A supported
-external preview/proxy route has not been verified; no firewall, public tunnel,
-production hosting or service installation was created. `Ctrl+C` stops the
-process. Ports and ownership were agreed with the implementation owner.
+Matt confirmed phone access through his existing authenticated Termux SSH tunnel.
+Forward phone `127.0.0.1:5181` to Foo `127.0.0.1:5181`, and phone
+`127.0.0.1:5180` to Foo `127.0.0.1:5180`, using the existing Foo SSH target.
+This is user-confirmed access, not an automated physical-phone test. Browser
+storage is device/browser/origin scoped; desktop drafts do not automatically
+transfer to the phone. No firewall, public tunnel, production hosting or service
+installation was created. `Ctrl+C` stops the process. Ports and ownership were
+agreed with the implementation owner.
 
 Editing source JavaScript, CSS or bundled JSON reloads connected previews. An
 unsaved draft suppresses automatic reload and asks the user to save/discard it.
@@ -97,8 +101,11 @@ Revocation cannot recall copied private keys or plaintext.
 
 Profile, theme, image and IdP controls remain local demo settings. No actual
 issuer is contacted and no avatar/brand image is uploaded. The selected icon 13
-reference is cloud-only and was not available on Foo; no substitute logo was
-invented. Dock/Guided were structural preferences, not a claimed approved final
+contact sheet is preserved unmodified at `references/selected-icon-contact-sheet.png`,
+with Library identifiers, size, SHA-256 and visual selection in
+`references/selected-icon-provenance.json`. Number 13 is row 3, column 1.
+This is the original raster reference, not a finished isolated/vector logo.
+Dock/Guided were structural preferences, not a claimed approved final
 layout. The pre-revision source is retained at
 `/tmp/cquay-frontend-before-workbench/web`.
 

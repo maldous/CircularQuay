@@ -1,0 +1,24 @@
+{
+  "library_file_id": "libfile_7d29e47fe7d08191b1bf05fd683cee5b",
+  "file_id": "file_000000007cc081fdb99162cba30b8178",
+  "original_filename": "exec-ba94589e-9660-4f08-8a27-6c7ca6919483.png",
+  "bytes": 1499917,
+  "sha256": "b50b0e0db86d4d39f4295a5f06c2ba5651c314ad088410e88aa9991ea05cbba6",
+  "mime": "image/png",
+  "raster": "original downloaded bytes, unmodified",
+  "xattr": "applied",
+  "selected_icon": {
+    "number": 13,
+    "sheet_row": 3,
+    "sheet_column": 1,
+    "visual_identity": "Dark navy open C surrounding a horizontal key: circular bow to left, shaft extending right, two downward teeth, on white.",
+    "inspection": "Original contact sheet visually inspected; printed number 13 confirmed.",
+    "isolated_or_vector_asset_created": false
+  },
+  "signed_url_retained": false,
+  "dimensions": [
+    1218,
+    1291
+  ],
+  "library_version_xattr_readback": "0"
+}

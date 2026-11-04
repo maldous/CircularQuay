@@ -10,7 +10,7 @@ The canonical valid Linux fixture passed browser schema/reference checks and a n
 
 | Requirement | Route/control | Actual evidence | Remaining limit |
 | --- | --- | --- | --- |
-| End-user demo entry | 5181 / #/landing → #/workbench | No login; end-user-only grid/inspector; old overview/variables URLs route to workbench | Selected icon 13 asset unavailable on Foo |
+| End-user demo entry | 5181 / #/landing → #/workbench | No login; end-user-only grid/inspector; old overview/variables URLs route to workbench | Original icon 13 raster reference preserved; no finished vector asset |
 | .env key/value editing | Workbench Import .env / Add variable / inspector | Two variables imported; masked edit; invalid name (prior editor), duplicate import atomic rejection; no duplicate rows on restore | Simple literal .env parser; no shell evaluation |
 | Independent windows and zones | Inspector Availability / preview UTC clock | Melbourne 08:00–18:00, Los Angeles independent window; UTC previews; invalid end-before-start denied; valid timezone-aware mock run generation 2 | No live issuer/workload authority; mock only |
 | Providers and key profiles | Inspector Value & source | OpenBao vs AWS Secrets Manager and different KMS/age profile IDs retained after reload/backup restore | Synthetic profile choices; no provider connections or actual keys |
@@ -18,13 +18,16 @@ The canonical valid Linux fixture passed browser schema/reference checks and a n
 | Local persistence and export | Save workspace / Export / Import workbench JSON | Workspace export/re-import/export equality; six rows, three zones and profiles retained | Browser demo store; not protected native storage |
 | Complete supported configuration | Complete configuration, nine section groups | 187/187 schema paths have actual browser controls; no missing control paths | Individual mutations not all exercised; see per-path rows |
 | Source / proposal fidelity | Complete configuration import/save/discard | Original no-op equality; seven exact edited paths; malformed/duplicate JSON rejection; unknown false/empty/null/list preservation; invalid numeric text blocks save/export | Unknown content retained as invalid draft, not accepted active policy |
+| Discarded proposal persistence | Complete configuration Save locally / Discard proposal | Reproduced saved 9.9.9 proposal returning after discard/navigation; fixed persisted state. Original 1.0.1 remains across navigation and reload. Invalid draft preserves unknown false/empty/null/list values; accepted policy unchanged | Browser-only synthetic regression; no native activation |
 | Optional sections, maps and lists | Composition Add / typed fields / list Add / Discard | Optional composition/constant/list/item added; required-field errors; discard restored untouched source | No actual fragment reads/signature validation |
 | Mock apply/run and failure handling | Workbench Validate / Adapter scenario / Mock apply-run | Conflict denial; complete generation; access-denied failure preserved prior generation; timezone-aware successful run | No process launch; no real snapshot/key/audit release |
 | Customer profiles / usage / billing | 5180 #/account/* | HSM requirement denied; software dual association created; committed age use +1; retry +0; demo plan confirmation | No billing provider, actual tariff, account or crypto backend |
 | Operator grants / RBAC | 5180 #/operator/* / demo role selector | Auditor Create absent; invalid window and wrong tenant denied; global presentation created synthetic bounded grant | Presentation only; no authentication or real server authority |
-| Account/operator route coverage | Account eight child routes; operator eleven child routes | Every route navigated; tables/details/forms present; client assets unavailable to 5180 | No supported external preview/proxy mapping verified |
+| Account/operator route coverage | Account eight child routes; operator eleven child routes | Every route navigated; tables/details/forms present; client assets unavailable to 5180 | Phone localhost access user-confirmed through existing Termux SSH tunnel |
 | Service telemetry | Operator Service health Start/Pause/Reset | Three-second updates observed; pause preserved table across later checks; reset restored 42/18/29 ms seeds | Synthetic metrics; no durable immutable audit claim |
-| Enterprise/fleet/integrations/migration | Local workflow navigation and corresponding typed mock forms | Routes navigated; selected-device/migration/integration controls implemented | All distinct actions not individually browser-exercised; no agent/provider endpoint |
+| Selected devices | Local Devices / Inspect selected / Simulate selected refresh | Empty selection denied; explicit online + offline selection returns separate ready/unavailable-no-dispatch results | Synthetic results; no agent endpoint |
+| Migration interruption/resume | Local Migration / confirmed Advance / Simulate interruption | planned → authorized; interruption retains authorized/blocked after reload; confirmed resume advances staged/simulating | Synthetic stage machine only; no key movement, hardware or recovery proof |
+| Integrations | Local Integrations typed mock forms | Route navigated; controls implemented | All distinct actions not individually browser-exercised; no provider endpoint |
 | Theme/profile/images/IdP | Settings / Identity & access | Theme/name saved; connecting→error→not configured observed; avatar/brand file controls implemented | Image upload not individually browser-tested; no issuer contact |
 | Responsive/accessibility | 390×700 viewport; semantic labels/dialogs/tabs | No page overflow at width 390; tab ArrowRight selected Availability; actual mobile and guided screenshots retained | No full screen-reader or assistive-device certification |
 | Privacy boundary | Disjoint asset roots, CSP, HTTP method/query denial | Browser local edits had no requests; later activity static GETs only; HTTP tests reject config endpoint/uploads/local assets on remote | No production security/tenant isolation qualification |
@@ -225,11 +228,13 @@ The canonical valid Linux fixture passed browser schema/reference checks and a n
 
 ## Retained artifacts
 
+The original `verification.json` and private Library ZIP bind the historical `0ecbc69` checkpoint. They are unchanged. Follow-up discard/navigation/reload, invalid-draft isolation, selected-device and migration evidence is in `output/playwright/verification-continuation.json`, with `configuration-discard-restored.jpg` and `migration-resumed.jpg`. Current schema/example hashes still match the owner checkout at `74e17dd62ac83d6504d6589e9d7a46b26ee77252`. Follow-up checks do not expand native/provider qualification.
+
 `output/playwright/` contains actual desktop/guided/mobile screenshots, Linux typed-control and operator screenshots, original/expected/edited/re-imported exports, unknown-field preservation fixtures, all-fields DOM evidence, and the scoped verification manifest. This directory is ignored by Git to keep browser data out of publication. It is evidence for this exact local frontend, not a second project status ledger.
 
 ## Outstanding gates
 
-- A supported remote preview/proxy route to the 5180 loopback listener is not available/verified. No public URL, firewall change, tunnel or production deployment was created. Both dashboard planes run on Foo and are reachable through the verified development browser localhost paths.
-- Icon 13 is identified only by the supplied cloud raster path; that file does not exist on Foo. No substitute/logo generation or final approved-layout claim.
+- Phone localhost access is user-confirmed through the existing authenticated Termux SSH tunnel for ports 5181/5180. This is not an automated physical-phone test. No public URL, firewall change, new tunnel service or production deployment was created. Draft storage remains device/browser/origin scoped.
+- Exact icon 13 contact sheet is preserved at `references/selected-icon-contact-sheet.png`; Library provenance and hash are in `references/selected-icon-provenance.json`. Original pixels were inspected: 13 is row 3, column 1. No isolated/vector logo or final approved-layout claim.
 - Backend/Go/native/provider/production qualification and real identity/billing/custody/fleet remain outside this synthetic frontend. BAU resource holds remain intact.
 - Publication/integration are coordinated with the implementation owner. No edits to the original checkout or canonical qualification/handoff files were made by this frontend worker.
