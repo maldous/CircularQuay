@@ -115,15 +115,24 @@ func (executable *VerifiedExecutable) Run(ctx context.Context, arguments []strin
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "/proc/self/fd/3", arguments...)
-	cmd.Dir = options.Directory
-	cmd.Env = append([]string{}, options.Environment...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = options.Stdin, options.Stdout, options.Stderr
-	cmd.WaitDelay = options.WaitDelay
+	cmd := newVerifiedExecutionCommand(ctx, arguments, options)
 	if err := executable.start(cmd); err != nil {
 		return err
 	}
 	return cmd.Wait()
+}
+
+func newVerifiedExecutionCommand(ctx context.Context, arguments []string, options VerifiedExecutionOptions) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/proc/self/fd/3")
+	// Configure argv separately from the fixed execution target. CommandContext
+	// owns the initial slice; append copies caller arguments without interpreting
+	// them. The caller's argument policy still applies: this is not sanitization.
+	cmd.Args = append(cmd.Args, arguments...)
+	cmd.Dir = options.Directory
+	cmd.Env = append([]string{}, options.Environment...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = options.Stdin, options.Stdout, options.Stderr
+	cmd.WaitDelay = options.WaitDelay
+	return cmd
 }
 
 func (executable *VerifiedExecutable) start(cmd *exec.Cmd) error {

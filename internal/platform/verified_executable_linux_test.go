@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -127,7 +128,7 @@ func TestVerifiedExecutableRetainsOriginallySymlinkedObject(t *testing.T) {
 
 func TestVerifiedExecutableScriptPreservesInputsAndExitStatus(t *testing.T) {
 	t.Setenv("CQ_UNEXPECTED_INHERITANCE", "must-not-reach-child")
-	path := verifiedScriptFixture(t, "#!/bin/sh\nIFS= read -r input\nprintf '%s|%s|%s|%s|%s' \"$1\" \"$PWD\" \"$CQ_VALUE\" \"$input\" \"$CQ_UNEXPECTED_INHERITANCE\"\nprintf diagnostic >&2\nexit 17\n")
+	path := verifiedScriptFixture(t, "#!/bin/sh\nIFS= read -r input\nprintf '%s|%s|%s|%s|%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$3\" \"$PWD\" \"$CQ_VALUE\" \"$input\" \"$CQ_UNEXPECTED_INHERITANCE\"\nprintf diagnostic >&2\nexit 17\n")
 	executable := openVerifiedFixture(t, path)
 	replaceVerifiedFixtureName(t, path, "replace")
 	directory := secureTempDir(t)
@@ -137,14 +138,32 @@ func TestVerifiedExecutableScriptPreservesInputsAndExitStatus(t *testing.T) {
 		Stdin: strings.NewReader("synthetic input\n"), Stdout: &output, Stderr: &diagnostic,
 		WaitDelay: pipeDrainWaitDelay,
 	}
-	err := executable.Run(context.Background(), []string{"spaces and Unicode-✓-$()"}, options)
+	err := executable.Run(context.Background(), []string{"spaces and Unicode-✓-$()", "", "-n; printf injected"}, options)
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 17 {
 		t.Fatalf("script exit status changed: %v", err)
 	}
-	expected := "spaces and Unicode-✓-$()|" + directory + "|synthetic|synthetic input|"
+	expected := "3|spaces and Unicode-✓-$()||-n; printf injected|" + directory + "|synthetic|synthetic input|"
 	if output.String() != expected || diagnostic.String() != "diagnostic" {
 		t.Fatal("script arguments, cwd, environment or streams changed")
+	}
+}
+
+func TestVerifiedExecutionCommandKeepsPathAndCopiesInputs(t *testing.T) {
+	arguments := []string{"another-program", "", "-c", "$(printf injected)", "spaces and Unicode-✓"}
+	environment := []string{"CQ_VALUE=synthetic"}
+	expectedArguments := append([]string{"/proc/self/fd/3"}, arguments...)
+	command := newVerifiedExecutionCommand(context.Background(), arguments, VerifiedExecutionOptions{Environment: environment})
+	arguments[0] = "changed-after-construction"
+	environment[0] = "CQ_VALUE=changed"
+	if command.Path != "/proc/self/fd/3" || !reflect.DeepEqual(command.Args, expectedArguments) {
+		t.Fatal("caller arguments changed the fixed target or configured argv")
+	}
+	if !reflect.DeepEqual(command.Env, []string{"CQ_VALUE=synthetic"}) {
+		t.Fatal("command retained caller environment backing storage")
+	}
+	if len(command.ExtraFiles) != 0 {
+		t.Fatal("command preparation manufactured an executable descriptor")
 	}
 }
 
