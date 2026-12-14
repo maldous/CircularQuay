@@ -18,4 +18,4 @@ Use the linked sources for scope, exceptions and approval requirements.
 
 ## Current decisions
 
-- [ADR 0001: Go core and evidence-bound assurance](../../docs/adr/0001-language-and-assurance.md) — Status: accepted design. Actual implementation and qualification are recorded in [the qualification matrix](../qualification.md).
+- [ADR 0001: Go core and evidence-bound assurance](../../docs/adr/0001-language-and-assurance.md) — Status: accepted design. Actual implementation and qualification are recorded in [the qualification matrix](../../docs/qualification.md).
