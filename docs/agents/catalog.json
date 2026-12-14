@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "repository": "maldous/CircularQuay",
+  "role": "circularquay",
+  "policy": "2.0.1",
+  "boundary": "Use synthetic fixtures. Keep design, tested capabilities and release approval separate. Example copies are excluded.",
+  "guides": {
+    "agent-onboarding": "docs/agent-onboarding.md",
+    "product-guide": "docs/product-guide.md",
+    "qualification": "docs/qualification.md"
+  }
+}

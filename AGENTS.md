@@ -64,3 +64,8 @@ starting services or treating the product as qualified. When PR #1 is completed
 and merged under its established controls, use current `develop` as the normal
 product development baseline. Publication alone does not prove that
 existing agent checkouts or running sessions have adopted these instructions.
+
+## Documentation lookup
+
+Use the [instruction and decision index](docs/agents/index.md) for scoped references.
+All applicable project requirements and holds remain in force.
