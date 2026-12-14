@@ -86,7 +86,7 @@ trust boundary from application support roles.
 
 ### Native provider control mapping
 
-Official documentation was checked on 4 November 2026. Netlify describes
+Verify the selected provider documentation. Netlify describes
 [Netlify Database as managed PostgreSQL](https://docs.netlify.com/build/data-and-storage/netlify-database/);
 that establishes the engine family, not configured RLS or constrained runtime
 roles. Every row requires exact target/plan readback and the listed application

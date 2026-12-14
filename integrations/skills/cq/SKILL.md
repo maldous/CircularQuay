@@ -169,7 +169,7 @@ creates no flag, schema or tool. Configure KMS per profile and inspect actual
 adapter/schema support before use.
 
 Authorized enrollment must idempotently provision BOTH genuine hosted KMS and
-age-key associations; this supersedes the earlier age-only hosted baseline.
+age-key associations.
 Current adapter support is not established. Association creation does not fetch
 an offline age key or activate hybrid, and grants only approved profile scope. CI uses
 idempotent workload-identity enrollment. It grants no arbitrary key or corporate

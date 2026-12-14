@@ -152,7 +152,12 @@ Use **Help & search**, F1, or `/help.html` on either preview port. The launcher 
 
 Run `npm run build:help` after an approved authoring-content update, then restart the existing preview to reload its exact asset allowlist. The build validates the closed v1 authoring schema, publishes only product instructions/references, and produces content-addressed articles, catalog, postings and precompressed Brotli alternatives. Hash-addressed assets have immutable cache headers; the small manifest is fetched without caching on a fresh viewer store. Its exact byte count, SHA-256 and expected content/source version are pinned in the reviewed executable module `help-release.js`; the bounded reader verifies raw bytes before JSON parsing. A self-consistent replacement manifest and corpus are rejected before catalog use. Review any regenerated pin together with its source and derived assets. This bundle pin does not protect against executable-bundle or host compromise. Browsers without Brotli receive the identical uncompressed content. Runtime checks reject mismatched versions, hashes, unsupported shapes and oversized streams. Article memory caching is bounded to 32 articles or 2 MiB.
 
-`npm test` selects current root test files explicitly so retained historical evidence under `output/` is not counted as new test coverage. The English corpus is an authored draft; article presence/searchability is not acceptance of every native semantic branch. Initial language scope is English plus one Arabic locale. Arabic translation and full interface RTL acceptance are separate pending work, not implied by Arabic search normalization.
+`npm test` selects the current root test files. The `output/` directory is
+excluded from coverage because it stores revision-bound local evidence. The
+English corpus is an authored draft; article presence/searchability is not
+acceptance of every native semantic branch. Initial language scope is English
+plus one Arabic locale. Arabic translation and full interface RTL acceptance are
+separate pending work, not implied by Arabic search normalization.
 
 The English public source JSON is compactly serialized to remain below the existing 1 MiB first-party source-identity limit. Its parsed 333-article/header/reference semantics are identical to the independently accepted readable authoring artifact; the distribution version and bundle pin use the actual compact file hash. The build refuses larger source files.
 

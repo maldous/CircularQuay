@@ -155,8 +155,8 @@ locks; a conflict is not permission to register anyway. An agent uses only the
 selected release's actual enrollment/opt-out capabilities, not invented tools.
 Idempotent CI uses the declared workload identity and no human prompt.
 
-Authorized registration now must provision BOTH genuine hosted KMS and age-key
-associations, superseding the earlier age-only baseline. It is neither a paid
+Authorized registration must provision BOTH genuine hosted KMS and age-key
+associations. It is neither a paid
 subscription consent, offline-key download, hybrid activation, local-key import
 nor enterprise config-orchestration enrollment. No personal config,
 provider value, private key or sensitive provenance uploads by default.

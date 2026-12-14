@@ -87,8 +87,8 @@ product capabilities.
 
 The latest authorized launch baseline includes hosted SOFTWARE cryptographic
 operations and authenticated age-private-key retrieval, with BOTH associations
-automatically provisioned on authorized profile enrollment. This supersedes the
-earlier age-only baseline, with explicit window checks, usage classes and an
+automatically provisioned on authorized profile enrollment, with explicit window
+checks, usage classes and an
 opt-in subscription opportunity. It does not include enterprise config
 orchestration or every optional integration by default. Preserve those as separately selected
 CircularQuay capabilities and independently costed deployments. **KMS** is
@@ -340,7 +340,7 @@ candidate and repeat the applicable gates. Production promotion uses the exact
 tested artifact and approved environment only after migration/rollback, health,
 authorization isolation, backup/restore, and audit evidence pass. Publisher,
 account, registry, and operator procedures remain in [RELEASE.md](../RELEASE.md).
-The [qualification matrix](qualification.md#managed-service-design-status)
+The [qualification matrix](qualification.md)
 records the actual managed-service implementation and qualification status.
 
 ## Non-negotiable boundaries

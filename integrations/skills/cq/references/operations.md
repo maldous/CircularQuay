@@ -99,8 +99,8 @@ unless disabled via CLI or config. Resolve both opt-out surfaces and locks
 before any hosted network. This file supplies no invented flags, registration
 tool, endpoint or KMS enum. Use the actual selected release's capabilities;
 unsupported tooling is not a reason to connect accounts manually. CI enrollment
-is idempotent with workload identity. Latest decision supersedes age-only hosted
-baseline: authorized enrollment provisions BOTH genuine hosted KMS and age-key
+is idempotent with workload identity. Authorized enrollment provisions BOTH
+genuine hosted KMS and age-key
 associations, with distinct operations/windows and safe resource reconciliation.
 It downloads no offline key and activates no hybrid mode by itself.
 No personal material upload, automatic payment or copied-key revocation is implied.

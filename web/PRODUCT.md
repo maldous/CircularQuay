@@ -41,7 +41,10 @@ The user explicitly allows broader visual recommendations and local improvements
 
 ## Evidence on Hand
 
-Pinned schema `local/policy-schema.json`; complete synthetic fixture `local/linux-example.json`; source-owner runtime/tests and private exact-source browser evidence under the established qualification workflow. Screenshots and mock interactions are not native, hosted or production qualification. Historical Library ZIPs remain historical evidence for their own source snapshots.
+Use the pinned schema `local/policy-schema.json` and complete synthetic fixture
+`local/linux-example.json`. Screenshots and mock interactions are not native,
+hosted, or production qualification. Revision-bound visual provenance is kept in
+[the frontend archive](archive/README.md).
 
 ## Product Principles
 
@@ -75,4 +78,9 @@ The product display name is CircularQuay; executables are `cq` and `cq-audit`. U
 
 ## Accepted visual reference
 
-The existing owner record at `.local/qualification/cq-command-alignment-20261105/accepted-hero-materialization-receipt.json` identifies Library `libfile_7d0aa04ceab48191968164b516f9da9c`, version 0, SHA-256 `d478de9a8d7b007ad3bf4f325774aa0d5d29edd56528730e3c0cef4244442ca7`, as the accepted visual-direction reference. It records a historical materialization path in the separate frontend checkout; this checkout does not contain that artifact or assert a fresh inspection. The owner-recorded reference supplies warm architectural light surfaces, deep green alternatives, clear typography and spacious product composition. Preserve selected logo13; active product text is CircularQuay. Historical naming and illustrative commands/capabilities in the contact sheet do not become executable documentation or implemented behavior. This is visual input for the greenfield landing, not a screenshot of this application or functional acceptance. Existing workbench behavior and private-configuration boundaries remain required.
+Use the selected visual-direction reference recorded in [visual provenance](archive/visual-provenance.md).
+It informs warm architectural light surfaces, deep green alternatives, clear
+typography, and spacious composition. Preserve selected logo13 and use
+CircularQuay in active product text. The reference is not executable
+documentation, functional acceptance, or a replacement for private-configuration
+boundaries.

@@ -12,8 +12,8 @@ independently random per-profile DEKs. Vetted maintained crypto performs the
 actual wrap/unwrap operations. A secrets store alone is not a key service.
 The runtime can access/use its software key; shared KEK or authorized-runtime
 compromise can expose all reachable profile DEKs. Random DEKs do not make that
-independent non-exportable/HSM custody. This supersedes the earlier requirement
-for an external provider-native KMS at launch, without changing core auth,
+independent non-exportable/HSM custody. An external provider-native KMS is not a
+launch requirement, without changing core auth,
 tenant isolation, secret handling, durable required audit or engineering gates.
 Profiles requiring stronger hardware/non-exportability remain unavailable here.
 
@@ -749,7 +749,7 @@ and health/recovery behavior. Provider-specific Keycloak, OpenBao, Netlify, and
 Cloudflare routes add their own protocol and entitlement gates. A passing local
 fixture never substitutes for a native, provider, preview, or production
 qualification receipt; current results are recorded in the
-[qualification matrix](qualification.md#managed-service-design-status).
+[qualification matrix](qualification.md).
 
 Workload identity can strengthen service-to-service callers without replacing
 the end-user/application authorization model. [SPIFFE](https://spiffe.io/docs/latest/spiffe-about/overview/)
@@ -1116,10 +1116,9 @@ interchangeable production guarantees.
 
 This is **out-of-pocket Cloudflare/Netlify hosting only**, in USD, checked
 4 November 2026. **Labor is removed entirely.** No AWS/external KMS, CRM/helpdesk,
-payment fees, profit margin or customer tariff is embedded. Prior labor-loaded
-review prices are not hosting costs and are superseded. The SAME existing
-forecast-calculation.json, plan-proposal-calculation.json and verify-forecast.py
-now contain this analysis; historical receipts preserve earlier work only.
+payment fees, profit margin or customer tariff is embedded. Labor-loaded review
+prices are outside this calculation. The existing forecast-calculation.json,
+plan-proposal-calculation.json and verify-forecast.py contain this analysis.
 
 Personal, Business and Enterprise below are **customer product-tier workload
 examples**, not hosting plans. An Enterprise customer does not require Netlify
@@ -1270,8 +1269,8 @@ adds no hosted use. No automatic charge, paid plan or quota downgrade follows.
 
 ## Illustrative revenue model
 
-Customer prices and margins are **outside this hosting-only forecast**. Previous
-age-only/native-key/labor-loaded price proposals are superseded for this question.
+Customer prices and margins are **outside this hosting-only forecast**. This
+calculation excludes age-only, native-key, and labor-loaded price proposals.
 No payment fee, CRM or external KMS is hidden in the hosting subtotal. If later
 needed, customer billing, optional paid managed SOFTWARE/HSM custody, payment
 fees or premium services require a separate explicit cost/entitlement decision;

@@ -59,33 +59,9 @@ documented in [hosted identity](hosted-identity.md#resource-and-identity-contrac
 | Linking, provisioning, SCIM, delegated exchange and centralized administration | Intended association, least-privilege, revocation and audit obligations. Current verifier/MCP checks do not establish a complete managed control plane. | Implemented protected enrollment/state/administration and exact end-to-end qualification. See [management and discovery](management-and-discovery.md) and [qualification](qualification.md). |
 | Managed hosting and tenant isolation | A verifier/listener is a component. It does not establish account/project entitlement, durable shared quota/ledger state, per-tenant isolation, recovery or production readiness. | Actual operator-owned destination, approved setup and independently bound operational evidence. No account creation, key activation, paid action or deployment follows from this document. |
 
-## Retained qualification and its limits
+## Qualification
 
-The existing [qualification matrix](https://github.com/maldous/CircularQuay/blob/c7627a0e320861c2ed3f63d42e711b9fae2e0639/docs/qualification.md) records:
-
-- A November 4 `internal/identity` package receipt: normal/race/vet and both
-  complexity checks passed; coverage 183/183 statements. Its table does not
-  supply a standalone exact commit for that row. Preserve it as historical
-  package evidence; do not assign it to this selected revision.
-- Frozen local checkpoint21 based on
-  `97b757af8a91c7dce5227f8b6230fa3d98545d1a`: synthetic signed
-  issuer-to-MCP reads, persistent nonce handling, replay and Bearer-downgrade
-  denial passed within the recorded broader batch. Whole-module coverage was
-  5,554/6,441 statements, below the unchanged 100% requirement.
-- Managed DPoP diff review `97b757a` to `bfaa66c`, scan
-  `56553a87-7692-4deb-9432-d0f716652dc3`: all 37 changed files reviewed,
-  zero reportable findings/candidates, focused pinned Go 1.27.3 synthetic
-  validation passed. That is a bounded diff result.
-- [Native/cross-build run 41724962521](https://github.com/maldous/CircularQuay/actions/runs/41724962521)
-  at `bfaa66cc116093588dd1053a301bdf90a8ecef28`,
-  tree `0afc2f5f7fcaf00f1547b29f849540cf78cfc89f`: Linux/macOS/Windows
-  native tests and 26 cross-builds passed. The same retained row records failed
-  required coverage and eight unsuppressed gosec findings.
-
-These are received historical records, not newly inspected raw execution
-artifacts or rerun results. None is silently extended to
-`c7627a0e320861c2ed3f63d42e711b9fae2e0639`. The current source/test map above establishes
-where behavior is implemented and tested in source; current-candidate,
-live-provider/client, cluster, release and whole-product acceptance remain
-separate requirements. Keep the existing strict thresholds and action-specific
-identity, account, runtime and publication boundaries.
+The source and tests listed above describe the selected revision only. Use
+[current qualification requirements](qualification.md) for release and
+production gates. The [retained records](archive/README.md) hold dated receipts
+and do not extend to this source revision.

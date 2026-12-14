@@ -4,6 +4,9 @@
   "role": "circularquay",
   "policy": "2.0.1",
   "boundary": "Use synthetic fixtures. Keep design, tested capabilities and release approval separate. Example copies are excluded.",
+  "current_decisions": [
+    "0001"
+  ],
   "guides": {
     "agent-onboarding": "docs/agent-onboarding.md",
     "product-guide": "docs/product-guide.md",

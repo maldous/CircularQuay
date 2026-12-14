@@ -56,8 +56,7 @@ quiet automation must not become implicit approval or a weaker verifier.
 The authorized launch custody profile is a hosted **software** key service
 within an existing paid Cloudflare or Netlify allocation, using vetted crypto,
 a protected runtime wrapping key separate from the database and independently
-random per-profile data keys. This explicitly changes the earlier independent
-native-KMS custody assumption; it does not claim non-exportable/HSM protection.
+random per-profile data keys. It does not claim non-exportable/HSM protection.
 A compromised authorized runtime/shared wrapping key can expose all reachable
 profile keys. Per-profile data keys alone do not prevent that exposure.
 Review exact context/version binding, runtime/preview/DB separation, audit,

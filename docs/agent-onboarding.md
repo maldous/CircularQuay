@@ -215,9 +215,9 @@ explicit domain policy; unavailable corporate input grants no production access.
 
 ### First-run evidence and hosted-service boundary
 
-The latest explicit [hosted key service](managed-key-service.md) decision
-supersedes age-only baseline: genuine hosted KMS plus authenticated age-private-key
-service, with BOTH associations automatically provisioned by authorized enrollment,
+The [hosted key service](managed-key-service.md) requires genuine hosted KMS plus
+authenticated age-private-key service, with BOTH associations automatically
+provisioned by authorized enrollment,
 with minimal safe metering/free allowance and an explicit upgrade opportunity.
 Enterprise orchestration, exact-bundle remote authorization and optional integrations are not
 assumed base-subscription requirements or costs. The
@@ -268,9 +268,8 @@ SECURITY/threat-model/security-profile/administration/assurance definitions.
 Read the [complete migration contract](managed-key-service.md#end-to-end-local-to-managed-migration)
 before changes; mode/enrollment is not migration or key-upload permission.
 Actual backend/hardware/import/format and interrupted recovery evidence must
-exist separately from mocks. The revised full KMS+age forecast replaces earlier
-age-only/native-KMS/labor-loaded prices for this question. It now shows hosting
-only, product-tier workloads, total allocated versus already-paid incremental
+exist separately from mocks. The full KMS+age forecast shows hosting-only,
+product-tier workloads, total allocated versus already-paid incremental
 cost, active-DB and allowance inflections. No labor, paid external KMS, CRM/
 payment or customer margins are embedded. Unknown controls cannot be waived.
 
@@ -321,8 +320,8 @@ broker, VPN proxy or live fleet action is authorized by this design.
 ## Set up and verify a bounded change
 
 Read [getting started](getting-started.md) for synthetic setup. Native source
-builds use the workflow-pinned Go toolchain (currently 1.27.4; verify the current
-[source workflow](../.github/workflows/source.yml) before selection). SDK
+builds use the toolchain pinned by the selected
+[source workflow](../.github/workflows/source.yml). SDK
 runtimes, development dependencies, lock/provenance and scripts are defined in
 [`sdk/typescript/package.json`](../sdk/typescript/package.json),
 [`sdk/python/pyproject.toml`](../sdk/python/pyproject.toml), their guides and the

@@ -119,16 +119,11 @@ they ran, passed, reached an external dependency or qualified a later revision.
 | [`cloud_resource_identity_test.go`](../internal/source/cloud_resource_identity_test.go) | AWS ARN, Azure origin/path/URL shapes and unpinned Google returned-resource identity, including rejection before credential selection. |
 | [`sops_test.go`](../internal/source/sops_test.go) | Isolated fake-command age/Transit, metadata-before-token, recipient downgrade, bounded failure and snapshot cases. `TestSOPSRealAgeRoundTrip` is a separate opt-in real-crypto test: it skips unless `CQ_TEST_SOPS` and `CQ_TEST_AGE_KEYGEN` are configured; its presence alone is not a real-SOPS pass. |
 
-The [committed integration status](qualification.md#integration-implementation-and-qualification-status)
-records a loopback HTTPS WireMock OpenBao KV v2 suite. The
-[exact 208bfe0 hosted receipt](qualification.md#exact-208bfe0-hosted-receipt)
-links [WireMock run 41790956340](https://github.com/maldous/CircularQuay/actions/runs/41790956340)
-and records all three synthetic jobs passing for publication
-`208bfe016a8e00c55d9e2394b2a930eec64cd606`, tree
-`386b60dbdc59d95aee63c1ca7dfeee9e2a71368d`.
-That is historical revision-scoped synthetic protocol evidence, not a new
-inspection of that workflow, a PR47 provider pass or a live OpenBao receipt.
-Other failed gates in that receipt remain failed.
+The loopback HTTPS WireMock OpenBao KV v2 suite is synthetic protocol coverage.
+It does not establish a current provider result, a live OpenBao receipt, or
+release readiness. Use [current qualification requirements](qualification.md)
+for the selected candidate and [retained records](archive/README.md) only to
+verify the scope of a dated result.
 
 The same committed status states that the real issuer/provider container suite
 has not run and that LocalStack runtime profiles and external GCP federation
@@ -154,6 +149,6 @@ revocation, recovery or a universal background supervisor.
 Read-through, required audit, raw disclosure, publication and offline export
 retain separate authority. Leased/renewable or expired values cannot become
 indefinite snapshots; provider lifecycle and retained-copy limitations still
-apply. No registry entry, capability label, test source or historical fixture
-pass establishes a hosted managed service, production access or release
+apply. No registry entry, capability label, test source, or fixture establishes
+a hosted managed service, production access, or release
 readiness.

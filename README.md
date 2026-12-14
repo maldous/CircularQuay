@@ -35,8 +35,9 @@ the same controls to AI assistants and agents.
 [![SDK conformance](https://github.com/maldous/CircularQuay/actions/workflows/sdk.yml/badge.svg?branch=feature%2Finitial-implementation)](https://github.com/maldous/CircularQuay/actions/workflows/sdk.yml)
 [![Browser preview checks](https://github.com/maldous/CircularQuay/actions/workflows/browser.yml/badge.svg?branch=feature%2Finitial-implementation)](https://github.com/maldous/CircularQuay/actions/workflows/browser.yml)
 
-These badges show branch workflow status. [Revision-scoped evidence](docs/verification.md)
-records what was tested; passing a workflow does not establish a qualified release.
+These badges show branch workflow status. [Current verification](docs/verification.md)
+defines how to assess the selected revision; passing a workflow does not
+establish a qualified release.
 
 </details>
 

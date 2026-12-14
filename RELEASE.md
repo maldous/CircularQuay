@@ -20,7 +20,14 @@ All commands use a chosen immutable version. `v1.0.0` below is an example until 
 
 Record application/tag, policy schema, runtime MCP protocol, Registry descriptor schema, SDK, native artifacts, OCI digest, MCP bundles, skill/plugin package and audit-profile versions separately. A Registry schema date is not an MCP protocol version.
 
-CircularQuay is the long product name; CircularQuay is the short name. Owned technical names use lowercase `cq`, including the native executables `cq` and `cq-audit` and release-asset prefix. Actual SDK package coordinates, configuration/state namespaces and the `cq` operations skill retain their documented identities pending their own coordinated identity changes. These names do not provide an alternate CLI executable. The initial source implementation uses Go 1.27.4. The researched SonarQube Community reference is 26.10.0.133078; qualify the actual pinned server/scanner/analyzer/rules on release. The runtime MCP design targets protocol 2026-07-28 and a qualified official SDK, independently from Registry metadata schema.
+CircularQuay is the product name. Use `CQ` only as a compact internal label.
+Owned technical names use lowercase `cq`, including the native executables `cq`
+and `cq-audit` and release-asset prefix. Actual SDK package coordinates,
+configuration/state namespaces, and the `cq` operations skill retain their
+documented identities. These names do not provide an alternate CLI executable.
+Verify the selected source workflow, scanner, analyzer, rules, MCP protocol, and
+qualified official SDK before release. Registry metadata schema is separate from
+the MCP protocol.
 
 ### Release and qualification records
 
@@ -260,7 +267,7 @@ environment. Changed build inputs, version bytes, migrations or packaging create
 a new candidate and repeat the applicable gates. Retain deployment, migration,
 rollback and post-promotion health receipts. A staged workflow or design document
 is not a running service or a production acceptance result; consult the
-[managed-service qualification record](docs/qualification.md#managed-service-design-status).
+[managed-service qualification record](docs/qualification.md).
 
 ## 2. Prerequisites and accounts
 

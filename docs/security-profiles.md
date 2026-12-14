@@ -1,7 +1,7 @@
 # Security profiles and qualification
 
 This page specifies the final v1 security design. It is not an implementation
-or qualification report; the [qualification matrix](qualification.md#managed-service-design-status)
+or qualification report; the [qualification matrix](qualification.md)
 records the selected revision's controls and gaps. The design uses present-tense
 product behavior as the North Star, without asserting that an unavailable
 profile or deployment has passed verification.
@@ -121,13 +121,13 @@ stronger custody choices and migration destinations. They are not mandatory
 paid launch dependencies. A strict policy requiring non-exportability or
 independent native custody rejects the launch software profile; a cost setting
 cannot waive that locked requirement. Software-custody support is never
-advertised as satisfying the former independent-custody assumption unchanged.
+advertised as independent custody.
 No availability-mode default is inferred from the custody choice.
 
 Actual host entitlement and qualified implementation determine the selected
 deployment. This design does not select an unverified provider account, deploy
 both hosts, authorize a purchase or establish a running service. See the
-[qualification record](qualification.md#managed-service-design-status) and
+[qualification record](qualification.md) and
 [cost model](managed-key-service.md) for current implementation and assumptions.
 
 ## Custody, availability and release decisions
@@ -270,7 +270,7 @@ offline export, configuration CRUD/composition, provider lifecycle,
 administration, updates, recovery and each official client boundary. A missing
 implementation cannot be represented by accepting the profile name and
 skipping the missing checks. Exact implementation status belongs in
-[qualification](qualification.md#managed-service-design-status).
+[qualification](qualification.md).
 
 ### Configuration and capability integrity
 

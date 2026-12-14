@@ -6,7 +6,7 @@ Use synthetic fixtures. Keep design, tested capabilities and release approval se
 
 Read the root instructions and applicable nested instructions before acting.
 Current owners, holds and project checks remain in force. Use native Linear for live UIF work.
-Decision excerpts are for discovery only. Read the full record for scope, exceptions and adoption.
+Use the linked sources for scope, exceptions and approval requirements.
 
 ## Start here
 
@@ -14,8 +14,8 @@ Decision excerpts are for discovery only. Read the full record for scope, except
 - [CircularQuay](../../README.md) — orientation
 - [Agent orientation](../../docs/agent-onboarding.md) — consult for scope
 - [How CircularQuay works](../../docs/product-guide.md) — consult for scope
-- [Qualification matrix](../../docs/qualification.md) — consult for scope
+- [Current qualification](../../docs/qualification.md) — consult for scope
 
-## Decision history
+## Current decisions
 
 - [ADR 0001: Go core and evidence-bound assurance](../../docs/adr/0001-language-and-assurance.md) — Status: accepted design. Actual implementation and qualification are recorded in [the qualification matrix](../qualification.md).

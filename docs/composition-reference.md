@@ -8,7 +8,7 @@ configuration or source credentials to the hosted key service.
 
 The authoritative definitions are in the [v1 schema](../internal/policy/schema/policy-v1.schema.json).
 Native, provider and security-profile qualification remains separately recorded
-in the [qualification matrix](qualification.md#following-composition-and-security-design-changes).
+in the [qualification matrix](qualification.md).
 
 ## Local synthetic example
 
