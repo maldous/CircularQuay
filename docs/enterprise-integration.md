@@ -226,7 +226,6 @@ send sensitive data to an arbitrary collector. The deployment profile controls
 export endpoints and credentials, validates them as protected configuration and
 applies an allowlist before data leaves the process.
 
-
 ## Update awareness and supported releases
 
 CircularQuay provides policy-controlled release awareness, independently of

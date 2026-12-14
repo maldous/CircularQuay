@@ -19,10 +19,10 @@ this operator guide.
 
 | Provider | Confirmed setup route | Required free-plan check |
 | --- | --- | --- |
-| Doppler | https://dashboard.doppler.com/register?plan=developer | Choose Developer, not Team trial. Verify current user/token quota; activity history is not automatically read auditing. |
-| Infisical | https://app.infisical.com/signup | Choose Free, not Pro/Advanced trial. Count humans and machines toward the identity allowance. |
-| Bitwarden Secrets Manager | https://bitwarden.com/help/sign-up-for-secrets-manager/ | Create/use a Free organization, enable Secrets Manager through its subscription settings, and verify the $0 selection. Avoid the marketed enterprise trial. |
-| Akeyless | https://console.akeyless.io/registration | Follow https://docs.akeyless.io/docs/account-quickstart; activate email and confirm Secrets Management Free, not the Password Manager limits. |
+| Doppler | <https://dashboard.doppler.com/register?plan=developer> | Choose Developer, not Team trial. Verify current user/token quota; activity history is not automatically read auditing. |
+| Infisical | <https://app.infisical.com/signup> | Choose Free, not Pro/Advanced trial. Count humans and machines toward the identity allowance. |
+| Bitwarden Secrets Manager | <https://bitwarden.com/help/sign-up-for-secrets-manager/> | Create/use a Free organization, enable Secrets Manager through its subscription settings, and verify the $0 selection. Avoid the marketed enterprise trial. |
+| Akeyless | <https://console.akeyless.io/registration> | Follow <https://docs.akeyless.io/docs/account-quickstart>; activate email and confirm Secrets Management Free, not the Password Manager limits. |
 
 The published screens and terms are authoritative. If a free entitlement cannot be confirmed, stop the connected test and report it unqualified. Do not add billing information, accept automatic paid conversion, or share privileged identities merely to fit a quota.
 

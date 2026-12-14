@@ -17,11 +17,11 @@ One small Node process listens on two **loopback-only** ports:
 
 | Surface | Development URL |
 | --- | --- |
-| Local end-user workbench | http://127.0.0.1:5181/#/workbench |
-| Brief demo entry | http://127.0.0.1:5181/#/landing |
-| Complete typed configuration | http://127.0.0.1:5181/#/configuration |
-| Customer account | http://127.0.0.1:5180/#/account/overview |
-| Operator console | http://127.0.0.1:5180/#/operator/overview |
+| Local end-user workbench | <http://127.0.0.1:5181/#/workbench> |
+| Brief demo entry | <http://127.0.0.1:5181/#/landing> |
+| Complete typed configuration | <http://127.0.0.1:5181/#/configuration> |
+| Customer account | <http://127.0.0.1:5180/#/account/overview> |
+| Operator console | <http://127.0.0.1:5180/#/operator/overview> |
 
 Phone previews can use authenticated Termux SSH forwarding to the loopback ports.
 Forward phone `127.0.0.1:5181` to Foo `127.0.0.1:5181`, and phone

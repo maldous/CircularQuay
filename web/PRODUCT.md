@@ -43,8 +43,7 @@ The user explicitly allows broader visual recommendations and local improvements
 
 Use the pinned schema `local/policy-schema.json` and complete synthetic fixture
 `local/linux-example.json`. Screenshots and mock interactions are not native,
-hosted, or production qualification. Revision-bound visual provenance is kept in
-[the frontend archive](archive/README.md).
+hosted, or production qualification.
 
 ## Product Principles
 
@@ -76,11 +75,4 @@ Anonymous language/theme controls now use one direct current V1 device record an
 
 The product display name is CircularQuay; executables are `cq` and `cq-audit`. User-facing pages, documentation and presentations use exactly CircularQuay, without a space. CQ is reserved for compact internal labels. Product marks always use CircularQuay. A saved workspace brand is user-authored content, separate from the product mark; it is preserved. Repository/module/package/protocol identifiers and browser state paths retain their verified identities. Frozen evidence remains immutable. Native schema/help source titles and derived pins update only with their canonical owner’s coherent source package.
 
-## Accepted visual reference
-
-Use the selected visual-direction reference recorded in [visual provenance](archive/visual-provenance.md).
-It informs warm architectural light surfaces, deep green alternatives, clear
-typography, and spacious composition. Preserve selected logo13 and use
-CircularQuay in active product text. The reference is not executable
-documentation, functional acceptance, or a replacement for private-configuration
-boundaries.
+Use the [visual direction](DESIGN.md#accepted-visual-reference) for operational surfaces.

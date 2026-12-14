@@ -15,5 +15,4 @@ deployment, security-certification, provider, or compatibility evidence.
 | Artifact verification | The exact artifact's bytes and recorded installation checks match. | General publication or support status. |
 
 Follow [integration testing](integration-testing.md) for disposable provider
-validation and [SECURITY.md](../SECURITY.md) for vulnerability reporting. The
-[retained records](archive/README.md) are not current-head evidence.
+validation and [SECURITY.md](../SECURITY.md) for vulnerability reporting.

@@ -48,7 +48,7 @@ with fabricated values in a local JSON file. This fixture uses no external
 secret-provider account or MCP connection. Hosted key-service enrollment has
 its own first-run authentication and opt-out contract, described below.
 
-**Linux and macOS**
+### Linux and macOS
 
 ```sh
 umask 077
@@ -57,7 +57,7 @@ cq --config cq.json doctor
 cq --config cq.json run --workload demo -- /usr/bin/printf '%s\n' 'Hello from cq.'
 ```
 
-**Windows PowerShell**
+### Windows PowerShell
 
 ```powershell
 .\cq.exe init --output cq.json

@@ -1051,7 +1051,6 @@ A developer unfamiliar with this project must be able to use only the tagged sou
 
 Every remaining step needs a state, owner action, prerequisite, official route, expected result, verification, cleanup and qualification consequence. Missing resources remain **not run**, not successful. Credentials, MFA recovery codes, private grants and raw secret responses never appear in this ledger or public review material.
 
-
 Commercial go-live additionally needs a source-bound readback for each required
 applicable service: selected CircularQuay project/application, verified owner and current
 entitlement, protected setting references, observed consent/redaction/CSP and

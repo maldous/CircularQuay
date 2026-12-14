@@ -17,5 +17,3 @@ qualification claim.
 Run the documented browser checks from [web/README.md](README.md) after an
 approved change. Record a current result with source revision, schema and
 fixture digests, Node version, command, outcome, and retained output location.
-The [retained browser evidence](archive/browser-evidence.md) is available only
-for its original source and does not qualify the current frontend.

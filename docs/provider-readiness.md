@@ -122,8 +122,7 @@ they ran, passed, reached an external dependency or qualified a later revision.
 The loopback HTTPS WireMock OpenBao KV v2 suite is synthetic protocol coverage.
 It does not establish a current provider result, a live OpenBao receipt, or
 release readiness. Use [current qualification requirements](qualification.md)
-for the selected candidate and [retained records](archive/README.md) only to
-verify the scope of a dated result.
+for the selected candidate. Do not reuse results from another revision.
 
 The same committed status states that the real issuer/provider container suite
 has not run and that LocalStack runtime profiles and external GCP federation

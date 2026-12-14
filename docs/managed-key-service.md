@@ -432,7 +432,6 @@ outdated replica or cached allow from overriding an acknowledged service deny.
 The following integrations describe optional enterprise capabilities, not
 services automatically enrolled or billed by the baseline key-retrieval plan.
 
-
 The service uses [one governed configuration](configuration-governance.md) for
 tenant defaults, locked controls, groups, contexts and effective workload rules.
 Its [lifecycle contract](credential-lifecycle.md) includes optional qualified
@@ -506,7 +505,6 @@ The hosted baseline now includes real KMS operations and age-private-key
 distribution as distinct capabilities. Protected local custody and exact-bundle
 remote authorization still need separately implemented profiles. Do not
 substitute one capability for another.
-
 
 These are different security models. The age endpoint distributes private keys;
 the KMS endpoint performs authorized cryptographic operations with remote master-key
@@ -606,7 +604,6 @@ suite. The confirmed first-run CLI/text interface and authentication remain in
 scope. The UI controls below describe intended end-state possibilities, not a
 delivered screen or production-operation approval.
 
-
 Reuse already available paid Netlify or Cloudflare capabilities before building
 login, account administration, policy screens, hosting, or observability.
 An existing subscription is not assumed to include every identity, seat,
@@ -628,6 +625,7 @@ checks, request limits, abuse budgets, and server authorization protect changes;
 the managed login screen alone does not authorize a mapping mutation.
 
 <a id="explicitly-confirmed-ui-design-implementation-deferred"></a>
+
 ### Explicitly confirmed UI design and bounded preview work
 
 The frontend development boundary covers synthetic user, account, operator and
@@ -795,9 +793,7 @@ account has been searched. No new account connection or deployment is implied.
 | Separate signing custody only where needed | Existing issuer signatures are verified; do not create an unnecessary token issuer/signing service. If service receipts require signing, use a distinct key/purpose/identity from encryption wrapping and rotate under explicit scope. |
 | Least-privilege runtime/deployment identities | Bind only the selected database and key-wrapping operations, separate runtime/publisher/recovery authority, no public database or broad account token. Read back grants and test cross-tenant/profile/resource denial. |
 | Private responses and secret-free operations | `Cache-Control: no-store` on key responses, no public-cache rule, no key/query/body/token capture in request logs/traces/error tools. Verify synthetic key markers never enter CDN/vendor logs, metrics or UI display. |
-| Browser controls for future UI | Restrictive CSP (`object-src 'none'`, `frame-ancestors 'none'`, controlled script sources/nonces), exact enrolled CORS origins and authenticated CSRF/session rules where relevant. CLI authentication does not depend on browser Origin. Client-selected config/query endpoints require explicit local origin/network policy, not `*` credentials or a backend proxy. Synthetic/mock previews and loopback
-local-configuration simulations are authorized separately; production or
-real-backend UI implementation remains unapproved. |
+| Browser controls for future UI | Restrictive CSP (`object-src 'none'`, `frame-ancestors 'none'`, controlled script sources/nonces), exact enrolled CORS origins and authenticated CSRF/session rules where relevant. CLI authentication does not depend on browser Origin. Client-selected config/query endpoints require explicit local origin/network policy, not `*` credentials or a backend proxy. Synthetic/mock previews and loopback local-configuration simulations are authorized separately. Production or real-backend UI implementation remains unapproved. |
 | Backup/restore/rotation and fail behavior | Encrypt/export only necessary hosted records, preserve key/deny/usage versions, independently protect recovery/wrapping material and test restore before release. An application compromise can still use authorized unwrap paths: database encryption alone does not prevent it. Required unavailable custody/auth/ledger/audit denies release. |
 
 Record each control as **inherited**, **explicitly configured** or **actually
@@ -1233,13 +1229,10 @@ unavailable in the authorized software launch.
 For a cohort, P = payers × (included product profiles + one free profile),
 N = payers × (product successes + 30 free successes), A = twice payers. New
 profile budget = ceil(10%P); migration assets = 10 × ceil(5%P); rewrap assets =
-ceil(2%P). Q = ceil(1.08 × (N + 4 new profiles + migration assets + 2 rewrap assets)
-+ 2A). Software crypto work C = ceil(1.02 × (N + 2 new profiles + migration assets
-+ 2 rewrap assets)) + 12 restore-drill work items. These include lifecycle/denied/
+ceil(2%P). Q = ceil(1.08 × (N + 4 new profiles + migration assets + 2 rewrap assets) + 2A). Software crypto work C = ceil(1.02 × (N + 2 new profiles + migration assets + 2 rewrap assets)) + 12 restore-drill work items. These include lifecycle/denied/
 retry overhead rather than pretending every request is a paid success.
 
-CPU = 9Q + 5C ms. D1 reads = 8Q; physical writes = 8N + 2Q + 20 new profiles
-+ 6 migration assets + 6 rewrap assets. Live DB bytes = 1,024N + 32,768P + 512Q;
+CPU = 9Q + 5C ms. D1 reads = 8Q; physical writes = 8N + 2Q + 20 new profiles + 6 migration assets + 6 rewrap assets. Live DB bytes = 1,024N + 32,768P + 512Q;
 web egress = 2,048Q bytes; DB egress = 8,192 × (N + migration assets + rewrap
 assets). Netlify Functions use 0.075 seconds × 1 GB/request. R2 holds two live DB
 copies plus 12 months of 1 KiB logical/control audit events; backup writes =

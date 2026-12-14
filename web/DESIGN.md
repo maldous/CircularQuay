@@ -71,8 +71,7 @@ The landing page has a separately delegated greenfield creative direction. It do
 
 ## Accepted visual reference
 
-Use the selected visual-direction reference recorded in [visual provenance](archive/visual-provenance.md).
-It informs warm architectural light surfaces, deep green alternatives, clear
+Use warm architectural light surfaces, deep green alternatives, clear
 typography, and spacious composition. Preserve selected logo13 and use
 CircularQuay in active product text. The reference is not executable
 documentation, functional acceptance, or a replacement for private-configuration

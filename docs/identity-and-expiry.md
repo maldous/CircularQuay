@@ -20,7 +20,7 @@ secret. Optional external policy decisions only narrow current authority.
 Offboarding, exposure decisions, issuer revocation and verified replacement
 retain separate evidence and cannot recall keys or plaintext already copied.
 
-### One identity, explicit permissions
+## One identity, explicit permissions
 
 When identity integration is enabled, a person or service authenticates through
 the organization's identity provider (IdP). Its OAuth authorization server
@@ -51,7 +51,7 @@ flowchart TD
   SOURCE --> WORKLOAD["Deliver to the approved workload"]
 ```
 
-### Use an existing IdP or a self-hosted authority
+## Use an existing IdP or a self-hosted authority
 
 The **identity provider** answers "Who are you?" The **authorization server**
 answers "What may this application do on your behalf, and until when?" One
@@ -67,7 +67,7 @@ Trust is established by that explicit configuration and verification of the
 authority's signatures. Teams choose the authority and policy that fit their
 environment; the same access model applies to hosted and self-hosted services.
 
-### Applications, automation and delegated agents
+## Applications, automation and delegated agents
 
 The CLI, official SDK and optional MCP apply the same exact identity, client,
 workload and time-window checks. An SDK session, CI marker, skill/plugin
@@ -81,7 +81,7 @@ precedes release; telemetry and diagnostic hooks are redacted operational
 signals, not a substitute for that decision record. See [SDKs](sdks.md) and
 [agent integration](agent-integrations.md) for their execution boundaries.
 
-### A cryptographic chain of trust
+## A cryptographic chain of trust
 
 The permission ticket binds the issuing authority, stable identity,
 application, intended service, permitted operations, and expiry. CircularQuay
@@ -105,7 +105,7 @@ application's identity when it obtains its grant from the authorization server.
 The configured profile keeps issuance, request authentication, and secret
 access tied to their respective authorities.
 
-### Online and offline, one expiry policy
+## Online and offline, one expiry policy
 
 Online access uses current authorization and fresh provider retrieval. Approved
 offline access uses an encrypted snapshot accompanied by a signed approval
@@ -138,7 +138,7 @@ authorization decision. Reconnection applies the issuer's current account
 status, policy, and revocations before granting another window. Protected local
 state and clock-rollback checks preserve the deadline across restarts.
 
-### A clear, verifiable security contract
+## A clear, verifiable security contract
 
 | Control | End-state behavior |
 | --- | --- |

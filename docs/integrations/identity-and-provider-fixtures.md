@@ -129,7 +129,7 @@ The OpenBao fixture enables a KV v2 mount named `cq-fixture` and writes one
 synthetic record at `workload/demo`. It creates a fixture-only policy with
 `read` capability on exactly:
 
-```
+```text
 cq-fixture/data/workload/demo
 ```
 

@@ -13,3 +13,5 @@ status, release state, or operational authority.
 | [Qualification records](qualification-records.md) | Revision-bound workflow, test, audit, browser and design evidence. | [Current qualification](../qualification.md) and the selected source. |
 | [Verification receipts](verification-receipts.md) | Historical badge and workflow interpretation. | [Current verification](../verification.md). |
 | [Coordination prompt](next-agent-prompt-2026-11.md) | A dated handoff and its limited authorizations. | [Agent orientation](../agent-onboarding.md), [contribution rules](../../CONTRIBUTING.md), and the assigned work. |
+
+See the [frontend records](../../web/archive/README.md) for visual decisions and browser evidence.
