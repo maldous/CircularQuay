@@ -1,0 +1,9 @@
+Foo archive recovery, 20 December 2026
+
+Each listed commit is recoverable with git switch --detach <commit>.
+
+155d24c30ae3f843b3402769bae7cd8ec0fe72c0
+3359695e571da2559410d0df2ba77141b734177a
+3ed26491f4f0927f94c77eb2a9b7853ee80ad8ee
+8ae95d0b50f39358d79904ed6232401fcc5d98ba
+e102d03edc9a1a2d5226e1cd9ae575c099653d91
