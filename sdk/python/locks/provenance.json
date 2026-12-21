@@ -8,7 +8,30 @@
   "requirements_sha256": "f1c8388963130560f08550fe85740d0760e431fd13f9947b99d0c79865f4af95",
   "purpose": "Static/security toolchain lock evidence; not SDK qualification.",
   "darwin_lock_provenance": "darwin-consumer-provenance.json",
-  "darwin_history": "Darwin rows below are historical; the current Darwin locks use darwin_lock_provenance.",
+  "darwin_history": "The Darwin rows below are historical; see darwin_lock_provenance for retained Darwin wheel custody and ci_dependency_refresh for the current CI lock bytes.",
+  "ci_dependency_refresh": {
+    "source_base": "9ddafc6056bdb8b35ca0970df359ff922619e645",
+    "basis": "The hosted Python static-lock audit refused filelock 4.2.x. Replace only that transitive wheel; preserve the earlier platform resolver and Darwin wheel-custody receipts as historical evidence.",
+    "observed_hosted_audit_run_id": 50826949104,
+    "distribution": "filelock-4.3.0-py3-none-any.whl",
+    "distribution_index": "https://pypi.org/project/filelock/4.3.0/",
+    "distribution_sha256": "f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979",
+    "ci_locks": {
+      "ci-darwin-py314.txt": {
+        "prior_lock_sha256": "9cc018b47c8050f05c00f36bb8b61d30d9a22120c897e5cc022c2399f4971849",
+        "current_lock_sha256": "2f8af732cd30bd0105204df2c1b02b697bf0c2b413b12a03488778290d285a18"
+      },
+      "ci-linux-py314.txt": {
+        "prior_lock_sha256": "75f0db659483de3ed44312ab63f2256aad7296a5d9e97c7cae6c082802d1382d",
+        "current_lock_sha256": "c64598eef7626d1265ccabc6bacd2a43075f2939dbf68e5bef399f9978d9e1f9"
+      },
+      "ci-win32-py314.txt": {
+        "prior_lock_sha256": "a4f7c4430c4c9e980ea7db33a7a25c8e670739e87c0bc232bfee11ed3481f8b2",
+        "current_lock_sha256": "b9fcae1be32a606764fdfa77e9836c312af1c9496c8ee148791035d2a24592a7"
+      }
+    },
+    "qualification": "Local lock validation and public advisory readback only; the older hosted artifact digests do not attest these refreshed locks."
+  },
   "locks": [
     {
       "file": "ci-darwin-py314.txt",
