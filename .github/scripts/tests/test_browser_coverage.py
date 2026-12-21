@@ -431,6 +431,41 @@ class ProducerAndOwnedIOContracts(unittest.TestCase):
             with self.assertRaises(P.InvalidEvidence): P.private_read(root, 10)
             self.assertEqual(path.read_bytes(), b'owned')
 
+    def test_windows_owned_read_preserves_same_file_and_same_view_stability(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name).resolve() / 'owned'
+            path.write_bytes(b'owned')
+            original = path.lstat()
+            values = {field: getattr(original, field) for field in
+                      ('st_mode', 'st_nlink', 'st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')}
+
+            def snapshot(**changes):
+                return mock.Mock(**{**values, **changes})
+
+            named = snapshot()
+            opened = snapshot(st_ctime_ns=original.st_ctime_ns + 1)
+            changed_handle = snapshot(st_ctime_ns=original.st_ctime_ns + 2)
+            changed_path = snapshot(st_ctime_ns=original.st_ctime_ns + 3)
+            different_file = snapshot(st_ino=original.st_ino + 1)
+
+            def read(path_states, descriptor_states):
+                with mock.patch.object(P.sys, 'platform', 'win32'), \
+                     mock.patch.object(P.Path, 'is_symlink', return_value=False), \
+                     mock.patch.object(P.Path, 'lstat', side_effect=path_states), \
+                     mock.patch.object(P.os, 'fstat', side_effect=descriptor_states):
+                    return P.private_read(path, 5)
+
+            self.assertEqual(read([named, named, named], [opened, opened, opened]), b'owned')
+            for label, path_states, descriptor_states in (
+                ('identity', [named], [different_file]),
+                ('descriptor stability', [named], [opened, changed_handle]),
+                ('pathname stability', [named, changed_path], [opened, opened]),
+                ('reopened handle', [named, named], [opened, opened, different_file]),
+                ('final pathname stability', [named, named, changed_path], [opened, opened, opened]),
+            ):
+                with self.subTest(label=label), self.assertRaises(P.InvalidEvidence):
+                    read(path_states, descriptor_states)
+
     def test_begin_fixed_output_and_retain_preserve_actual_nonzero_suite_exit_without_running_it(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name).resolve(); output = root / 'cq-browser-web-linux'

@@ -122,6 +122,19 @@ def identity(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def require_owned_windows_reopen(path, flags, named_identity, opened_identity):
+    # Windows pathname and handle stats can have different ctime semantics.
+    # Compare complete identity within each view and check on a fresh handle
+    # that the stable name still refers to the descriptor that supplied bytes.
+    require(identity(path.lstat()) == named_identity)
+    reopened = os.open(path, flags)
+    try:
+        require(identity(os.fstat(reopened)) == opened_identity)
+    finally:
+        os.close(reopened)
+    require(identity(path.lstat()) == named_identity)
+
+
 def private_read(path, limit):
     path = Path(path)
     before = path.lstat()
@@ -131,7 +144,12 @@ def private_read(path, limit):
     descriptor = os.open(path, flags)
     try:
         opened = os.fstat(descriptor)
-        require(identity(before) == identity(opened))
+        named_identity, opened_identity = identity(before), identity(opened)
+        windows = sys.platform == 'win32'
+        if windows:
+            require(named_identity[:-1] == opened_identity[:-1])
+        else:
+            require(named_identity == opened_identity)
         chunks = []
         total = 0
         while True:
@@ -141,7 +159,11 @@ def private_read(path, limit):
             total += len(part)
             require(total <= limit)
             chunks.append(part)
-        require(identity(opened) == identity(os.fstat(descriptor)) == identity(path.lstat()))
+        require(opened_identity == identity(os.fstat(descriptor)))
+        if windows:
+            require_owned_windows_reopen(path, flags, named_identity, opened_identity)
+        else:
+            require(opened_identity == identity(path.lstat()))
         require(total == opened.st_size)
         return b''.join(chunks)
     finally:
