@@ -411,12 +411,12 @@ class AuthenticatedArchiveContracts(unittest.TestCase):
             for key in ('lcov.info', 'lcov.info', 'metadata.json'): z.writestr(key, b'{}')
         with self.assertRaises(P.InvalidEvidence): P.read_archive(duplicate.getvalue())
         link = io.BytesIO()
-        with zipfile.ZipFile(link, 'w') as archive:
+        with zipfile.ZipFile(link, 'w') as link_archive:
             for name in ('lcov.info', 'counters.json', 'metadata.json'):
                 item = zipfile.ZipInfo(name)
                 item.create_system = 3
                 item.external_attr = ((stat.S_IFLNK | 0o777) << 16)
-                archive.writestr(item, b'not-followed')
+                link_archive.writestr(item, b'not-followed')
         with self.assertRaises(P.InvalidEvidence): P.read_archive(link.getvalue())
 
 
