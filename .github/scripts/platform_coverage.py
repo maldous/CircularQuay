@@ -122,10 +122,35 @@ def file_identity(info):
             info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def windows_path_snapshot(path):
+    info = os.stat(path, follow_symlinks=False)
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+    require(not getattr(info, "st_file_attributes", 0) & 0x400)
+    return info
+
+
+def require_windows_path_identity(path, flags, before, named_before):
+    # Windows pathname stat and handle fstat report mode and ctime differently
+    # for the same executable. Keep full checks within equivalent views and
+    # bind the named file to the first descriptor before accepting its bytes.
+    require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) ==
+            (named_before.st_dev, named_before.st_ino, named_before.st_size, named_before.st_mtime_ns))
+    require_same_identity(named_before, windows_path_snapshot(path), "pathname stability")
+    reopened = os.open(path, flags)
+    try:
+        info = os.fstat(reopened)
+        require(not getattr(info, "st_file_attributes", 0) & 0x400)
+        require_same_identity(before, info, "pathname descriptor identity")
+        require_same_identity(named_before, windows_path_snapshot(path), "pathname stability")
+    finally:
+        os.close(reopened)
+
+
 def safe_file(path, maximum, private=False):
     path = path.absolute()
     require(path.resolve(strict=True) == path)
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    named_before = windows_path_snapshot(path) if os.name == "nt" else None
     descriptor = os.open(path, flags)
     with os.fdopen(descriptor, "rb") as stream:
         before = os.fstat(stream.fileno())
@@ -138,7 +163,10 @@ def safe_file(path, maximum, private=False):
         data = stream.read(maximum + 1)
         require(len(data) == before.st_size)
         require_same_identity(before, os.fstat(stream.fileno()), "descriptor stability")
-        require_same_identity(before, os.stat(path, follow_symlinks=False), "pathname identity")
+        if named_before is None:
+            require_same_identity(before, os.stat(path, follow_symlinks=False), "pathname identity")
+        else:
+            require_windows_path_identity(path, flags, before, named_before)
         return data
 
 
@@ -653,11 +681,11 @@ def main():
         else:
             return union(args.source, args.expected_commit, args.artifacts, args.pins, args.expected_pins_sha256, args.output)
     except FileIdentityMismatch as error:
-        print("Bounded same-run platform evidence refused.")
+        print("Bounded same-run platform evidence refused.", file=sys.stderr)
         print("File identity check: " + str(error), file=sys.stderr)
         return 2
     except (OSError, ValueError, UnicodeError, RecursionError, subprocess.SubprocessError, TypeError, AttributeError):
-        print("Bounded same-run platform evidence refused.")
+        print("Bounded same-run platform evidence refused.", file=sys.stderr)
         return 2
     return 0
 

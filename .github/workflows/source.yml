@@ -61,9 +61,12 @@ jobs:
           import sys
           import time
 
-          def require(value):
+          class FormatterRefusal(ValueError):
+              """An existing precondition failed; report only the fixed check code."""
+
+          def require(value, code):
               if not value:
-                  raise ValueError('Pinned complete formatter diagnostic refused')
+                  raise FormatterRefusal(code)
 
           def stop_group(process):
               try:
@@ -135,19 +138,19 @@ jobs:
 
           def tracked_files():
               source = Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
-              require(Path.cwd().resolve(strict=True) == source)
+              require(Path.cwd().resolve(strict=True) == source, 'workspace-root')
               command = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
               environment = {'PATH': os.environ['PATH'], 'GIT_CONFIG_NOSYSTEM': '1',
                              'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_OPTIONAL_LOCKS': '0',
                              'GIT_NO_REPLACE_OBJECTS': '1'}
               top = subprocess.run(command + ['rev-parse', '--show-toplevel'], capture_output=True, check=True, timeout=10, env=environment)
-              require(Path(top.stdout.decode().strip()).resolve(strict=True) == source and not top.stderr)
+              require(Path(top.stdout.decode().strip()).resolve(strict=True) == source and not top.stderr, 'git-root')
               head = subprocess.run(command + ['rev-parse', 'HEAD'], capture_output=True, check=True, timeout=10, env=environment)
-              require(head.stdout.decode().strip() == os.environ['GITHUB_SHA'] and not head.stderr)
+              require(head.stdout.decode().strip() == os.environ['GITHUB_SHA'] and not head.stderr, 'git-head')
               state = subprocess.run(command + ['status', '--porcelain=v1', '--untracked-files=no'], capture_output=True, check=True, timeout=30, env=environment)
-              require(not state.stdout and not state.stderr)
+              require(not state.stdout and not state.stderr, 'git-state')
               result = subprocess.run(command + ['ls-files', '--stage', '-z', '--', '*.go'], capture_output=True, check=True, timeout=30, env=environment)
-              require(not result.stderr and len(result.stdout) <= 4 << 20)
+              require(not result.stderr and len(result.stdout) <= 4 << 20, 'git-index-output')
               files = []
               for row in result.stdout.split(b'\0'):
                   if not row:
@@ -155,25 +158,25 @@ jobs:
                   header, raw = row.split(b'\t', 1)
                   mode, blob, stage = header.split()
                   name = raw.decode('utf-8')
-                  require(mode in (b'100644', b'100755') and stage == b'0' and re.fullmatch(b'[0-9a-f]{40}', blob))
-                  require(not name.startswith('/') and all(part not in ('', '.', '..') for part in name.split('/')))
+                  require(mode in (b'100644', b'100755') and stage == b'0' and re.fullmatch(b'[0-9a-f]{40}', blob), 'git-index-entry')
+                  require(not name.startswith('/') and all(part not in ('', '.', '..') for part in name.split('/')), 'tracked-file-name')
                   path = Path.cwd()
                   for part in name.split('/'):
                       path = path / part
-                      require(not path.is_symlink())
-                  require(path.is_file())
+                      require(not path.is_symlink(), 'tracked-file-symlink')
+                  require(path.is_file(), 'tracked-file-type')
                   files.append('./' + name)
-              require(bool(files))
+              require(bool(files), 'tracked-file-count')
               return files
 
           def selected_tools():
               go = Path(shutil.which('go')).resolve(strict=True)
               formatter = go.parent / 'gofmt'
-              require(formatter.resolve(strict=True) == formatter and formatter.is_file())
+              require(formatter.resolve(strict=True) == formatter and formatter.is_file(), 'formatter-path')
               info = formatter.stat()
-              require(info.st_uid in (0, os.geteuid()) and not info.st_mode & 0o022 and info.st_mode & stat.S_IXUSR)
+              require(info.st_uid in (0, os.geteuid()) and not info.st_mode & 0o022 and info.st_mode & stat.S_IXUSR, 'formatter-mode-owner')
               probe = subprocess.run([str(go), 'version'], capture_output=True, check=True, timeout=10)
-              require(probe.stdout == b'go version go1.27.4 linux/amd64\n' and not probe.stderr)
+              require(probe.stdout == b'go version go1.27.4 linux/amd64\n' and not probe.stderr, 'go-version')
               with formatter.open('rb') as stream:
                   formatter_hash = hashlib.file_digest(stream, 'sha256').hexdigest()
               return formatter, formatter_hash
@@ -190,15 +193,20 @@ jobs:
                   for name, file in (('stdout', 'stdout.diff'), ('stderr', 'stderr.txt')):
                       descriptor = os.open(root / file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                       streams[name] = stack.enter_context(os.fdopen(descriptor, 'wb'))
+                  phase = 'source-preflight'
                   try:
                       files = tracked_files()
+                      phase = 'tool-preflight'
                       formatter, formatter_hash = selected_tools()
+                      phase = 'formatter-capture'
                       metadata.update(capture([str(formatter), '-d', *files], streams,
                                               {'stdout': 8 << 20, 'stderr': 1 << 20}))
                       metadata.update(files=len(files), go_version='go1.27.4 linux/amd64', gofmt_sha256=formatter_hash,
                                       status='passed' if metadata['format_passed'] else 'failed')
+                  except FormatterRefusal as error:
+                      metadata.update(refusal=str(error), format_passed=False)
                   except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-                      metadata.update(status='refused', complete=False, format_passed=False)
+                      metadata.update(refusal=phase, format_passed=False)
               descriptor = os.open(root / 'formatter.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
               with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
                   json.dump(metadata, stream, sort_keys=True)

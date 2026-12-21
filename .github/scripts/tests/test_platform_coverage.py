@@ -449,6 +449,67 @@ class OwnedFileContracts(unittest.TestCase):
         with self.assertRaisesRegex(P.FileIdentityMismatch, r"^pathname identity: ctime$"):
             P.require_same_identity(original, changed, "pathname identity")
 
+    def windows_stat(self, path, **changes):
+        original = path.stat()
+        values = {name: getattr(original, name) for name in (
+            "st_dev", "st_ino", "st_mode", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns"
+        )}
+        values.update(st_mode=original.st_mode ^ stat.S_IXUSR, st_ctime_ns=original.st_ctime_ns + 1)
+        values.update(changes)
+        return type("WindowsPathView", (), values)()
+
+    def windows_os(self, paths):
+        os_view = mock.Mock(wraps=os)
+        os_view.name = "nt"
+        for flag in ("O_RDONLY", "O_NOFOLLOW", "O_NONBLOCK", "O_BINARY"):
+            setattr(os_view, flag, getattr(os, flag, 0))
+        os_view.stat.side_effect = paths
+        return os_view
+
+    def test_windows_stable_same_file_across_different_metadata_views(self):
+        path = self.put("owned.exe", b"fabricated")
+        stable = self.windows_stat(path)
+        os_view = self.windows_os([stable, stable, stable])
+        with mock.patch.object(P, "os", os_view):
+            self.assertEqual(P.safe_file(path, 10, True), b"fabricated")
+        self.assertEqual(os_view.open.call_count, 2)
+        self.assertEqual(os_view.stat.call_args_list, [mock.call(path, follow_symlinks=False)] * 3)
+        os_view.close.assert_called_once()
+
+    def test_windows_path_replacement_or_same_view_metadata_change_refuses(self):
+        path = self.put("owned.exe", b"fabricated")
+        stable = self.windows_stat(path)
+        for change in ({"st_ino": stable.st_ino + 1}, {"st_ctime_ns": stable.st_ctime_ns + 1},
+                       {"st_mode": stable.st_mode ^ stat.S_IWUSR}, {"st_file_attributes": 0x400}):
+            with self.subTest(change=change):
+                changed = self.windows_stat(path, **change)
+                with mock.patch.object(P, "os", self.windows_os([stable, changed])), self.assertRaises(ValueError):
+                    P.safe_file(path, 10, True)
+
+    def test_windows_stat_snapshot_must_name_the_open_descriptor(self):
+        path = self.put("owned.exe", b"fabricated")
+        stable = self.windows_stat(path)
+        for change in ({"st_dev": stable.st_dev + 1}, {"st_ino": stable.st_ino + 1},
+                       {"st_size": stable.st_size + 1}, {"st_mtime_ns": stable.st_mtime_ns + 1}):
+            with self.subTest(change=change):
+                unrelated = self.windows_stat(path, **change)
+                os_view = self.windows_os([unrelated])
+                with mock.patch.object(P, "os", os_view), self.assertRaises(ValueError):
+                    P.safe_file(path, 10, True)
+                os_view.open.assert_called_once()
+
+    def test_windows_reopened_descriptor_must_match_original(self):
+        path = self.put("owned.exe", b"fabricated")
+        other = self.put("different.exe", b"fabricated")
+        stable = self.windows_stat(path)
+        os_view = self.windows_os([stable, stable])
+        reads = iter((path, other))
+        os_view.open.side_effect = lambda _, flags: os.open(next(reads), flags)
+        with mock.patch.object(P, "os", os_view):
+            with self.assertRaisesRegex(P.FileIdentityMismatch, "pathname descriptor identity"):
+                P.safe_file(path, 10, True)
+        os_view.close.assert_called_once()
+
     @unittest.skipUnless(os.name == "posix", "POSIX protection oracle only; Windows ACLs are not inferred")
     def test_symlink_hardlink_and_public_private_file_refuse(self):
         path = self.put("private", b"fabricated")
@@ -643,11 +704,23 @@ class CLIContracts(unittest.TestCase):
 
     def test_malformed_input_uses_refusal_two_without_raw_diagnostic(self):
         argv = ["platform_coverage.py", "begin", "--source", "/owned", "--expected-commit", COMMIT]
-        stream = io.StringIO()
-        with mock.patch.object(P.sys, "argv", argv), mock.patch.object(P, "begin", side_effect=ValueError("PRIVATE_DATA")), contextlib.redirect_stdout(stream):
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch.object(P.sys, "argv", argv), mock.patch.object(P, "begin", side_effect=ValueError("PRIVATE_DATA")), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             self.assertEqual(P.main(), 2)
-        self.assertEqual(stream.getvalue(), "Bounded same-run platform evidence refused.\n")
-        self.assertNotIn("PRIVATE_DATA", stream.getvalue())
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(errors.getvalue(), "Bounded same-run platform evidence refused.\n")
+        self.assertNotIn("PRIVATE_DATA", errors.getvalue())
+
+    def test_file_identity_refusal_does_not_emit_a_workflow_output_value(self):
+        argv = ["platform_coverage.py", "pins", "--source", "/owned", "--expected-commit", COMMIT]
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch.object(P.sys, "argv", argv), mock.patch.object(
+            P, "safe_file", side_effect=P.FileIdentityMismatch("pathname stability: ctime")
+        ), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            self.assertEqual(P.main(), 2)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(errors.getvalue(), "Bounded same-run platform evidence refused.\n"
+                         "File identity check: pathname stability: ctime\n")
 
 
 class CompleteUnionContracts(unittest.TestCase):
@@ -912,10 +985,26 @@ class FormatterVisibilityContracts(unittest.TestCase):
             metadata = json.loads((root / "cq-gofmt/formatter.json").read_bytes())
             self.assertFalse(metadata["complete"])
             self.assertEqual(metadata["status"], "refused")
+            self.assertEqual(metadata["refusal"], "source-preflight")
             self.assertEqual((root / "cq-gofmt/stdout.diff").read_bytes(), b"")
             self.assertEqual((root / "cq-gofmt/stderr.txt").read_bytes(), b"")
             self.assertEqual((root / "step").read_text(), "retained=true\n")
             self.assertNotIn("PRIVATE_DATA", json.dumps(metadata))
+
+    def test_preflight_refusal_retains_fixed_check_code_without_raw_details(self):
+        namespace = formatter_namespace()
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            environment = {"RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(root / "step"), "GITHUB_SHA": COMMIT}
+            functions = {"tracked_files": mock.Mock(return_value=["./owned.go"]),
+                         "selected_tools": mock.Mock(side_effect=namespace["FormatterRefusal"]("formatter-mode-owner"))}
+            with mock.patch.dict(os.environ, environment), mock.patch.dict(namespace, functions), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(namespace["main"](), 1)
+            metadata = json.loads((root / "cq-gofmt/formatter.json").read_bytes())
+            self.assertEqual(metadata["refusal"], "formatter-mode-owner")
+            self.assertEqual(metadata["status"], "refused")
+            self.assertFalse(metadata["complete"])
+            self.assertFalse(metadata["format_passed"])
 
     def test_qualified_main_uses_one_fixed_readonly_formatter_call(self):
         namespace = formatter_namespace()
