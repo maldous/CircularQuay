@@ -330,7 +330,7 @@ func recordPhase(s state.Store, w model.Workload, g model.Generation, phase stri
 
 func generationRecord(w model.Workload, g model.Generation, phase string) state.Record {
 	id := make([]byte, 16)
-	// Go 1.27.4 rand.Read fills the buffer or terminates irrecoverably.
+	// Go 1.27.5 rand.Read fills the buffer or terminates irrecoverably.
 	_, _ = rand.Read(id)
 	return state.Record{Workload: g.Workload, Generation: hex.EncodeToString(id), State: phase, Health: "unknown", Mode: w.Mode, Offline: g.Offline, LastChecked: time.Now().UTC(), LastSuccess: g.RetrievedAt, Receipts: g.Receipts}
 }

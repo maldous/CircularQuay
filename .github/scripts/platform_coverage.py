@@ -31,7 +31,7 @@ import zlib
 
 REPOSITORY = "maldous/CircularQuay"
 REPOSITORY_ID = "1444116753"
-GO_VERSION = "go1.27.4"
+GO_VERSION = "go1.27.5"
 MODULE = "github.com/maldous/CircularQuay/"
 ROLES = {"linux": "tests", "macos": "native-macos", "windows": "native-windows", "source": "assurance"}
 PLATFORMS = {"linux": {"linux/amd64"}, "macos": {"darwin/amd64", "darwin/arm64"},

@@ -61,9 +61,9 @@ class RetentionCompletionContracts(unittest.TestCase):
         for value in (None, [], {}, {"tools": None}, {"tools": "not-a-list"}):
             with self.subTest(value=value):
                 self.assertIsNone(RETAIN.selected_go_probe(value))
-                result = RETAIN.source_runtime({"go_version": "go1.27.4", "platform": "linux/amd64",
+                result = RETAIN.source_runtime({"go_version": "go1.27.5", "platform": "linux/amd64",
                                                 "tool_manifest": value})
-                self.assertEqual({"go_version": "go1.27.4", "platform": "linux/amd64"}, result)
+                self.assertEqual({"go_version": "go1.27.5", "platform": "linux/amd64"}, result)
         self.assertIsNone(RETAIN.selected_go_probe({"tools": []}))
         self.assertIsNone(RETAIN.selected_go_probe({"tools": [{"id": "other"}]}))
 

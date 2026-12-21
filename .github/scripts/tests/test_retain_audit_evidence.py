@@ -86,15 +86,15 @@ class RetentionContracts(unittest.TestCase):
         self.assertTrue(self.retain()["audit_passed"])
 
     def runtime_report(self) -> dict:
-        return dict(self.report, go_version="go1.27.4", platform="linux/amd64", tool_manifest={
+        return dict(self.report, go_version="go1.27.5", platform="linux/amd64", tool_manifest={
             "tools": [{"id": "go", "sha256": "d" * 64,
-                       "declared_version": "go version go1.27.4 linux/amd64",
+                       "declared_version": "go version go1.27.5 linux/amd64",
                        "path": "/private/must-not-retain",
                        "probe": {"id": "go", "status": "passed"}}]})
 
     def test_retains_only_validated_runtime_identity_without_tool_paths(self) -> None:
         result = RETAIN.report_metadata(json.dumps(self.runtime_report()).encode(), self.commit)
-        self.assertEqual("go1.27.4", result["go_version"])
+        self.assertEqual("go1.27.5", result["go_version"])
         self.assertEqual("linux/amd64", result["platform"])
         self.assertEqual("d" * 64, result["go_tool_sha256"])
         self.assertNotIn("must-not-retain", json.dumps(result))

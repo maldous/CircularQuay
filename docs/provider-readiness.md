@@ -87,7 +87,7 @@ IAM/RBAC, expiry, revocation or provider audit behavior.
 
 ## Dependency identity
 
-The source baseline's [`go.mod`](../go.mod) declares Go `1.27.4` and these
+The source baseline's [`go.mod`](../go.mod) declares Go `1.27.5` and these
 direct provider dependencies. These pins describe source dependencies; they
 are not installed SDK, provider-server or vendor-CLI qualification results.
 

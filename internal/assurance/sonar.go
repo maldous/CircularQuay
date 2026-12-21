@@ -347,7 +347,7 @@ func writeSonarBootstrap(directory string) error {
 func randomSecret() string {
 	data := make([]byte, 32)
 	// Since Go 1.24 Read fills the buffer or terminates irrecoverably; the
-	// pinned Go 1.27.4 toolchain never returns a recoverable entropy error.
+	// pinned Go 1.27.5 toolchain never returns a recoverable entropy error.
 	_, _ = rand.Read(data)
 	return hex.EncodeToString(data)
 }

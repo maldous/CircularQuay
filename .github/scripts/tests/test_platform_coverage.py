@@ -608,7 +608,7 @@ class ProcessMetadataContracts(unittest.TestCase):
             binary = Path(name).resolve() / "fake-go"
             binary.write_bytes(b"OWNED_SYNTHETIC_NOT_EXECUTED")
             binary.chmod(0o700)
-            complete = subprocess.CompletedProcess([], 0, b"go version go1.27.4 darwin/arm64\n", b"")
+            complete = subprocess.CompletedProcess([], 0, b"go version go1.27.5 darwin/arm64\n", b"")
             with mock.patch.object(P.subprocess, "run", return_value=complete) as run:
                 value = P.tool_identity(binary, "macos")
                 run.assert_called_once()
@@ -624,14 +624,14 @@ class ProcessMetadataContracts(unittest.TestCase):
             binary.write_bytes(b"OWNED_SYNTHETIC")
             binary.chmod(0o700)
             cases = [(b"go version go1.27.3 linux/amd64\n", b""),
-                     (b"go version go1.27.4 windows/amd64\n", b""),
-                     (b"go version go1.27.4 linux/amd64\n", b"PRIVATE_DATA")]
+                     (b"go version go1.27.5 windows/amd64\n", b""),
+                     (b"go version go1.27.5 linux/amd64\n", b"PRIVATE_DATA")]
             for out, error in cases:
                 with self.subTest(out=out, error=error), mock.patch.object(P.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, out, error)), self.assertRaises(ValueError):
                     P.tool_identity(binary, "linux")
             def changed(*_args, **_kwargs):
                 binary.write_bytes(b"CHANGED_SYNTHETIC")
-                return subprocess.CompletedProcess([], 0, b"go version go1.27.4 linux/amd64\n", b"")
+                return subprocess.CompletedProcess([], 0, b"go version go1.27.5 linux/amd64\n", b"")
             with mock.patch.object(P.subprocess, "run", side_effect=changed), self.assertRaises(ValueError):
                 P.tool_identity(binary, "linux")
 
@@ -836,7 +836,7 @@ class WorkflowContracts(unittest.TestCase):
         self.assertEqual(body.count("Get-Command "), 1)
         self.assertEqual(body.count("--go $cqGo --platform windows"), 2)
         self.assertEqual(body.count("& $cqGo test -count=1 -p=1 -covermode=atomic"), 1)
-        self.assertIn("go-version: '1.27.4'", body)
+        self.assertIn("go-version: '1.27.5'", body)
         self.assertIn("$cqTestExit = $LASTEXITCODE", body)
         self.assertIn("$cqRetainExit = $LASTEXITCODE", body)
         self.assertLess(body.index("if ($cqTestExit -ne 0)"), body.index("exit $cqRetainExit"))
@@ -896,7 +896,7 @@ class WorkflowContracts(unittest.TestCase):
         self.assertIn("name: gofmt-diagnostic-${{ github.sha }}", value)
         self.assertIn("go mod tidy\n          git diff --exit-code -- go.mod go.sum\n          go mod verify", value)
         self.assertNotIn('test -z "$(gofmt -l', value)
-        self.assertIn("go version go1.27.4 linux/amd64", value)
+        self.assertIn("go version go1.27.5 linux/amd64", value)
 
     def test_literal_current_run_downloads_are_pinned_and_never_auto_extract(self):
         body = self.job("platform-coverage")

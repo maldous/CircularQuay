@@ -40,7 +40,7 @@ REPOSITORY = "maldous/CircularQuay"
 MAX_METADATA = 1 << 20
 MAX_BINARY = 128 << 20
 PLATFORM = "linux/amd64"
-GO_VERSION = "go1.27.4"
+GO_VERSION = "go1.27.5"
 
 
 def digest(content: bytes) -> str:
