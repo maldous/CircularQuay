@@ -95,13 +95,18 @@ func TestLocalInputContractFractionalJSONRemainsOwnedNonTTYInput(t *testing.T) {
 				return 0
 			}
 			result, err := client.ConfigSet(context.Background(), "/synthetic", input, "")
-			if err != nil || result.ExitCode != 0 || string(result.JSON) != `{"accepted":true}` || calls != 1 {
-				t.Fatal("portable fractional JSON was changed or not dispatched exactly once")
-			}
+			requireAcceptedFractionalConfigSet(t, result, err, calls)
 			if !bytes.Equal(input, before) {
 				t.Fatal("SDK mutated caller-owned fractional input")
 			}
 		})
+	}
+}
+
+func requireAcceptedFractionalConfigSet(t *testing.T, result Result, err error, calls int) {
+	t.Helper()
+	if err != nil || result.ExitCode != 0 || string(result.JSON) != `{"accepted":true}` || calls != 1 {
+		t.Fatal("portable fractional JSON was changed or not dispatched exactly once")
 	}
 }
 
