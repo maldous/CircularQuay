@@ -180,6 +180,10 @@ func (s *PersistentStore) updateWithLock(ctx context.Context, change func(*persi
 func (s *PersistentStore) read() (persistedCache, error) {
 	path := filepath.Join(s.directory, cacheFile)
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		// A missing path can mean an invalid parent, not just a new cache.
+		if dirErr := platform.ValidatePrivateDirectory(s.directory); dirErr != nil {
+			return persistedCache{}, dirErr
+		}
 		return persistedCache{Version: 1, Entries: make(map[string]cacheEntry)}, nil
 	} else if err != nil {
 		return persistedCache{}, err

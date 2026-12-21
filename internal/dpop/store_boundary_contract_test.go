@@ -146,6 +146,18 @@ func TestStoreBoundaryContractReadFailureAndPruneAreExplicit(t *testing.T) {
 	}
 }
 
+func TestStoreBoundaryContractMissingLeafRequiresPrivateDirectory(t *testing.T) {
+	store, _ := testStore(t)
+	cache, err := store.read()
+	if err != nil || cache.Version != 1 || cache.Entries == nil || len(cache.Entries) != 0 {
+		t.Fatal("missing cache file in a private directory did not initialize empty state")
+	}
+	store.directory = filepath.Join(store.directory, "absent-directory")
+	if got, err := store.read(); err == nil || got.Version != 0 || got.Entries != nil {
+		t.Fatal("missing cache directory was treated as an empty cache")
+	}
+}
+
 func storeBoundaryExistingDirectory(t *testing.T) string {
 	t.Helper()
 	directory := privateStateDirectory(t)
