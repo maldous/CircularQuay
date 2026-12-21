@@ -280,6 +280,43 @@ class Contracts(unittest.TestCase):
             self.assertEqual(error.getvalue(), P.REFUSAL+'\n')
 
 
+    def test_tagged_begin_reports_fixed_failed_stage_without_exception_values(self):
+        args = ['tagged-begin', '--source', '/owned/source', '--expected-commit', COMMIT,
+                '--go', '/owned/go', '--jar', '/owned/jar', '--role', 'linux',
+                '--output', '/owned/receipt']
+        cases = [
+            (P, 'fixed_directory', 'runner-directory'),
+            (P, 'build_selection', 'build-selection'),
+            (P.PC, 'source_identity', 'source-identity'),
+            (P.PC, 'tool_identity', 'go-toolchain-identity'),
+            (P.PC, 'safe_file', 'source-locks'),
+            (P.PC, 'strict_json', 'source-locks'),
+            (P, 'origin', 'producer-identity'),
+        ]
+        for target, attribute, stage in cases:
+            with self.subTest(stage=stage), contextlib.ExitStack() as stack:
+                stubs = {
+                    'fixed_directory': (P, None),
+                    'build_selection': (P, receipt()['before']['build']),
+                    'source_identity': (P.PC, (SOURCE, set())),
+                    'tool_identity': (P.PC, tool()),
+                    'safe_file': (P.PC, b'fixture'),
+                    'strict_json': (P.PC, {
+                        'wiremock': {'version': '3.13.2', 'sha256': P.PC.digest(b'fixture')}}),
+                    'origin': (P, receipt()['producer']),
+                }
+                for name, (owner, returned) in stubs.items():
+                    if (owner, name) == (target, attribute):
+                        stack.enter_context(mock.patch.object(owner, name, side_effect=OSError('/private/details')))
+                    else:
+                        stack.enter_context(mock.patch.object(owner, name, return_value=returned))
+                retain = stack.enter_context(mock.patch.object(P.PC, 'write_new'))
+                error = io.StringIO()
+                with contextlib.redirect_stderr(error):
+                    self.assertEqual(P.main(args), 2)
+                self.assertEqual(error.getvalue(), f'{P.REFUSAL} Tagged stage: {stage}.\n')
+                retain.assert_not_called()
+
     def test_build_selectors_reject_overlay_modfile_workspace_and_wrong_tool_before_probe(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name).resolve(); binary = root/'bin'/'go'

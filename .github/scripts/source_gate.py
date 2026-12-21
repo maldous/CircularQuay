@@ -7,6 +7,7 @@ their two declared holds. This is not release or native activation authority.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import io
@@ -43,12 +44,27 @@ OPTIONAL = {'staticcheck', 'gosec', 'govulncheck', 'secret_scan', 'workflow_lint
 HOLDS = {'statement_coverage': ('failed', 'coverage_below_100_percent'),
          'tagged_integration': ('not_run', 'requires_qualified_tagged_integration_lane')}
 REFUSAL = 'Source qualification evidence refused.'
+EVIDENCE_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError,
+                   RecursionError, zipfile.BadZipFile, zlib.error, EOFError,
+                   RuntimeError, subprocess.SubprocessError)
 BUILD = {'GOENV': 'off', 'GOWORK': 'off', 'GOFLAGS': '-mod=readonly',
          'GOTOOLCHAIN': 'local', 'GOOS': '', 'GOARCH': '', 'GOEXPERIMENT': '',
          'CGO_ENABLED': '', 'GO111MODULE': 'on', 'GOAMD64': '', 'GOARM64': ''}
 LOCKS = ('tools/integration-tools.json', '.github/workflows/integration.yml',
          '.github/scripts/source_gate.py', '.github/scripts/platform_coverage.py',
          '.github/workflows/sdk.yml', '.github/scripts/go_mcp_coverage.py', 'sdk/conformance/go-mcp.sh')
+
+
+class TaggedEvidenceRefusal(ValueError):
+    """A tagged evidence stage failed; only its fixed label may be logged."""
+
+
+@contextmanager
+def tagged_stage(stage):
+    try:
+        yield
+    except EVIDENCE_ERRORS as error:
+        raise TaggedEvidenceRefusal(stage) from error
 
 
 def require(value):
@@ -95,16 +111,22 @@ def raw_checks(value, exit_code):
 
 
 def identity(source, expected, go, jar, role):
-    require(role in ROLES)
-    build = build_selection(go, os.environ)
-    source_value, _ = PC.source_identity(source, expected)
-    tool = PC.tool_identity(go, role)
-    locks = {path: PC.digest(PC.safe_file(source / path, PC.MAX_METADATA)) for path in LOCKS}
-    manifest = PC.strict_json(PC.safe_file(source / LOCKS[0], PC.MAX_METADATA))
-    jar_hash = PC.digest(PC.safe_file(jar, 256 << 20))
-    require(jar_hash == manifest['wiremock']['sha256'])
+    with tagged_stage('build-selection'):
+        require(role in ROLES)
+        build = build_selection(go, os.environ)
+    with tagged_stage('source-identity'):
+        source_value, _ = PC.source_identity(source, expected)
+    with tagged_stage('go-toolchain-identity'):
+        tool = PC.tool_identity(go, role)
+    with tagged_stage('source-locks'):
+        locks = {path: PC.digest(PC.safe_file(source / path, PC.MAX_METADATA)) for path in LOCKS}
+        manifest = PC.strict_json(PC.safe_file(source / LOCKS[0], PC.MAX_METADATA))
+    with tagged_stage('wiremock-fixture-identity'):
+        jar_hash = PC.digest(PC.safe_file(jar, 256 << 20))
+        require(jar_hash == manifest['wiremock']['sha256'])
+        wiremock_version = manifest['wiremock']['version']
     return {'source': source_value, 'go': tool, 'locks': locks, 'build': build,
-            'wiremock_sha256': jar_hash, 'wiremock_version': manifest['wiremock']['version']}
+            'wiremock_sha256': jar_hash, 'wiremock_version': wiremock_version}
 
 
 def origin(environment, role):
@@ -127,11 +149,14 @@ def fixed_directory(output, role):
 
 
 def tagged_begin(source, expected, go, jar, role, output):
-    fixed_directory(output, role)
+    with tagged_stage('runner-directory'):
+        fixed_directory(output, role)
     before = identity(source, expected, go, jar, role)
-    producer = origin(os.environ, role)
-    output.mkdir(mode=0o700)
-    PC.write_new(output / 'begin.json', PC.encoded({'identity': before, 'producer': producer}))
+    with tagged_stage('producer-identity'):
+        producer = origin(os.environ, role)
+    with tagged_stage('begin-receipt-retention'):
+        output.mkdir(mode=0o700)
+        PC.write_new(output / 'begin.json', PC.encoded({'identity': before, 'producer': producer}))
 
 
 def tagged_retain(source, expected, go, jar, role, output, vet_exit, test_exit):
@@ -537,7 +562,10 @@ def main(argv=None):
             result = qualify(source, args.expected_commit, Path(args.union), read_json(args.needs), args.audit_exit, api, Path(args.pins), Path(args.artifacts))
             PC.write_new(output, PC.encoded(result))
         return 0
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, subprocess.SubprocessError):
+    except TaggedEvidenceRefusal as error:
+        print(f'{REFUSAL} Tagged stage: {error}.', file=__import__('sys').stderr)
+        return 2
+    except EVIDENCE_ERRORS:
         print(REFUSAL, file=__import__('sys').stderr)
         return 2
 
