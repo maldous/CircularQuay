@@ -87,7 +87,7 @@ jobs:
           output="$RUNNER_TEMP/cq-browser-web-$platform"
           export CQ_PR_HEAD_SHA='${{ github.event.pull_request.head.sha || github.sha }}'
           begin_exit=0
-          "$browser_python" -B "$GITHUB_WORKSPACE/.github/scripts/browser_coverage.py" begin --source "$GITHUB_WORKSPACE" --expected-commit "$GITHUB_SHA" --output "$output" --node "$selected_node" --platform "$platform" --suite web || begin_exit=$?
+          "$browser_python" -B "$GITHUB_WORKSPACE/.github/scripts/browser_coverage.py" begin --source "$GITHUB_WORKSPACE" --expected-commit "$GITHUB_SHA" --output "$output" --node "$selected_node" --platform "$platform" --suite web --diagnose-begin || begin_exit=$?
           if test "$begin_exit" != 0; then
             original_exit=0
             npm test || original_exit=$?

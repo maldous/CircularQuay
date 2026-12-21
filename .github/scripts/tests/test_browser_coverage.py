@@ -470,6 +470,37 @@ class ProducerAndOwnedIOContracts(unittest.TestCase):
         self.assertEqual(error.getvalue(), P.REFUSAL + '\n')
 
 
+    def test_opt_in_begin_diagnostic_keeps_refusal_and_never_echoes_probe_details(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            output = root / 'cq-browser-web-linux'
+            tool = root / 'node'
+            args = ['begin', '--source', str(root), '--output', str(output), '--expected-commit',
+                    COMMIT, '--platform', 'linux', '--suite', 'web', '--node', str(tool)]
+            probe = {'version': P.NODE_VERSION, 'platform': 'linux', 'arch': 'x64',
+                     'execPath': str(tool)}
+            refused = OSError('PRIVATE_PROBE_DATA')
+            for phase, source, run, read in (
+                ('source-checkout', refused, None, None),
+                ('node-process', (SOURCE, FILES), refused, None),
+                ('node-binary', (SOURCE, FILES), P.encoded(probe), refused),
+            ):
+                with self.subTest(phase=phase), contextlib.ExitStack() as stack:
+                    stack.enter_context(mock.patch.dict(os.environ, {'NODE_OPTIONS': '',
+                                                                     'RUNNER_TEMP': str(root)}))
+                    for helper, value in [('source_identity', source), ('command', run),
+                                          ('private_read', read)]:
+                        arguments = ({'side_effect': value} if isinstance(value, OSError)
+                                     else {'return_value': value})
+                        stack.enter_context(mock.patch.object(P, helper, **arguments))
+                    for flags, diagnostic in (([], ''), (['--diagnose-begin'],
+                                                          f'Browser coverage preflight phase: {phase}.\n')):
+                        with contextlib.redirect_stderr(io.StringIO()) as error:
+                            self.assertEqual(P.main(args + flags), 2)
+                        self.assertEqual(error.getvalue(), P.REFUSAL + '\n' + diagnostic)
+                        self.assertFalse(output.exists())
+
+
 class CompleteBoundaryContracts(unittest.TestCase):
     def test_command_success_is_bounded_and_removes_only_probe_coverage_options(self):
         with mock.patch.object(P, 'bounded_probe', return_value=b'owned') as run, \

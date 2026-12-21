@@ -60,6 +60,11 @@ REFUSAL = 'Invalid bounded browser coverage evidence.'
 MEMBERS = {'lcov.info': MAX_PROFILE, 'counters.json': MAX_PROFILE, 'metadata.json': MAX_METADATA}
 
 
+def ignore_begin_phase(_phase):
+    # Only the opt-in begin diagnostics retain a phase; the checks never use it.
+    pass
+
+
 class InvalidEvidence(ValueError):
     """Fixed evidence cannot be authenticated as the requested invocation."""
 
@@ -270,23 +275,29 @@ def source_geometry(text):
     return starts, ends, offset
 
 
-def inventory(root):
+def inventory(root, *, report_phase=ignore_begin_phase):
     output = {}
+    report_phase('tracked-source-inventory')
     for entry in git(root, 'ls-tree', '-r', '-z', 'HEAD').split(b'\0'):
         if not entry:
             continue
+        report_phase('tracked-source-entry')
         mode, kind, rest = entry.split(b' ', 2)
         blob, raw_path = rest.split(b'\t', 1)
         path = raw_path.decode('utf-8')
         if not eligible(path):
             continue
         require(mode in {b'100644', b'100755'} and kind == b'blob')
+        report_phase('tracked-source-read')
         data = private_read(root / path, MAX_SOURCE)
+        report_phase('tracked-source-blob')
         require(hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest().encode() == blob)
+        report_phase('tracked-source-geometry')
         text = data.decode('utf-8')
         starts, ends, offset = source_geometry(text)
         output[path] = {'sha256': digest(data), 'bytes': len(data), 'units': offset,
                         'starts': starts, 'ends': ends}
+    report_phase('tracked-source-count')
     require(output and len(output) <= 4096)
     return output
 
@@ -296,14 +307,17 @@ def public_inventory(files):
             for path, row in sorted(files.items())}
 
 
-def source_identity(root, expected):
+def source_identity(root, expected, *, report_phase=ignore_begin_phase):
+    report_phase('source-checkout')
     hexadecimal(expected, 40)
     require(root.is_dir() and not root.is_symlink())
     commit = git(root, 'rev-parse', 'HEAD').decode().strip()
     tree = git(root, 'rev-parse', 'HEAD^{tree}').decode().strip()
     hexadecimal(tree, 40)
+    report_phase('source-head-and-cleanliness')
     require(commit == expected and git(root, 'status', '--porcelain=v1', '--untracked-files=no') == b'')
-    files = inventory(root)
+    files = inventory(root, report_phase=report_phase)
+    report_phase('source-packaging-metadata')
     value = {'commit': commit, 'tree': tree, 'inventory_sha256': digest(encoded(public_inventory(files)))}
     for field, name in [('package_sha256', 'web/package.json'),
                         ('implementation_sha256', '.github/scripts/browser_coverage.py')]:
@@ -314,15 +328,22 @@ def source_identity(root, expected):
     return value, files
 
 
-def node_identity(root, node, platform):
+def node_identity(root, node, platform, *, report_phase=ignore_begin_phase):
+    report_phase('node-selection')
     require(platform in PLATFORMS)
     selected = Path(node)
     require(selected.is_absolute())
-    probe = strict_json(command([str(selected), '-p', 'JSON.stringify({version:process.version,platform:process.platform,arch:process.arch,execPath:process.execPath})'], root))
+    report_phase('node-process')
+    received = command([str(selected), '-p', 'JSON.stringify({version:process.version,platform:process.platform,arch:process.arch,execPath:process.execPath})'], root)
+    report_phase('node-response')
+    probe = strict_json(received)
+    report_phase('node-version-and-platform')
     keys(probe, ('version', 'platform', 'arch', 'execPath'))
     require(probe['version'] == NODE_VERSION and probe['platform'] == PLATFORMS[platform]
             and probe['arch'] in {'x64', 'arm64'})
+    report_phase('node-resolved-path')
     require(Path(probe['execPath']).resolve() == selected.resolve())
+    report_phase('node-binary')
     data = private_read(selected.resolve(), MAX_TOOL)
     return {'version': probe['version'], 'platform': probe['platform'], 'arch': probe['arch'],
             'sha256': digest(data), 'bytes': len(data)}
@@ -350,17 +371,23 @@ def fixed_output(output, platform, suite, environment):
     require(output == temporary / ('cq-browser-' + suite + '-' + platform))
 
 
-def begin(root, output, expected, node, platform, suite, environment):
+def begin(root, output, expected, node, platform, suite, environment, *, report_phase=ignore_begin_phase):
+    report_phase('node-options')
     require(not os.environ.get('NODE_OPTIONS'))
+    report_phase('output-location')
     fixed_output(output, platform, suite, environment)
-    source, files = source_identity(root, expected)
-    tool = node_identity(root, node, platform)
+    report_phase('source-checkout')
+    source, files = source_identity(root, expected, report_phase=report_phase)
+    tool = node_identity(root, node, platform, report_phase=report_phase)
+    report_phase('producer-identity')
     producer = producer_identity(environment, platform, suite)
+    report_phase('output-reservation')
     require(not output.exists())
     output.mkdir(mode=0o700)
     (output / 'raw').mkdir(mode=0o700)
     value = {'schema': 'cq.native-browser.begin/1', 'source': source, 'node': tool,
              'producer': producer, 'files': public_inventory(files)}
+    report_phase('begin-receipt')
     exclusive_write(output / 'begin.json', encoded(value))
     return value
 
@@ -1190,18 +1217,27 @@ def main(argv=None):
     parser.add_argument('--platform', choices=tuple(PLATFORMS))
     parser.add_argument('--suite', choices=('web', 'full-browser'))
     parser.add_argument('--test-exit', type=int)
+    parser.add_argument('--diagnose-begin', action='store_true',
+                        help='Add a fixed phase label on a begin refusal, with no input or probe details')
     parser.add_argument('--pins')
     parser.add_argument('--expected-pins-sha256')
     for role in ('baseline', 'linux', 'macos', 'windows'):
         parser.add_argument('--' + role)
     args = parser.parse_args(argv)
+    begin_phase = 'arguments'
+
+    def record_begin_phase(phase):
+        nonlocal begin_phase
+        begin_phase = phase
+
     try:
         root = Path(args.source)
         require(root.is_absolute() and not root.is_symlink())
         output = Path(args.output)
         require(output.is_absolute())
         if args.action == 'begin':
-            begin(root, output, args.expected_commit, args.node, args.platform, args.suite, os.environ)
+            begin(root, output, args.expected_commit, args.node, args.platform, args.suite, os.environ,
+                  report_phase=record_begin_phase if args.diagnose_begin else ignore_begin_phase)
             return 0
         if args.action == 'retain':
             retain(root, output, args.expected_commit, args.node, args.platform, args.suite,
@@ -1225,6 +1261,8 @@ def main(argv=None):
     except (InvalidEvidence, OSError, ValueError, TypeError, KeyError, OverflowError,
             RecursionError, RuntimeError, subprocess.SubprocessError):
         print(REFUSAL, file=sys.stderr)
+        if args.action == 'begin' and args.diagnose_begin:
+            print(f'Browser coverage preflight phase: {begin_phase}.', file=sys.stderr)
         return 2
 
 
