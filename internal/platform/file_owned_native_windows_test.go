@@ -24,6 +24,16 @@ func TestOwnedNativeWindowsPathRefusals(t *testing.T) {
 	if resolvedPathIsOriginal("relative") || resolvedPathIsOriginal(filepath.Join(directory, "invalid\x00name")) {
 		t.Fatal("invalid native path spelling was admitted")
 	}
+	if securityDescriptorSecure(filepath.Join(directory, "missing"), currentTokenSID(t), true, false) {
+		t.Fatal("missing native file was reported to have a secure descriptor")
+	}
+}
+
+func TestOwnedNativeWindowsReplaceAndGrantRefusalsKeepOriginal(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "private")
+	if err := EnsurePrivateDirectory(directory); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(directory, "target")
 	old := []byte("SYNTHETIC_OWNED_FILE")
 	if err := WriteProtected(path, old); err != nil {
@@ -44,12 +54,9 @@ func TestOwnedNativeWindowsPathRefusals(t *testing.T) {
 	if err != nil || !bytes.Equal(got, old) || fileDACLText(t, path) != beforeACL {
 		t.Fatal("invalid native path or grant modified the owned file")
 	}
-	if securityDescriptorSecure(filepath.Join(directory, "missing"), currentTokenSID(t), true, false) {
-		t.Fatal("missing native file was reported to have a secure descriptor")
-	}
 }
 
-func TestOwnedNativeWindowsDescriptorRefusalAndNonwritingACEs(t *testing.T) {
+func TestOwnedNativeWindowsDescriptorRefusal(t *testing.T) {
 	user := currentTokenSID(t)
 	// A valid security descriptor containing an owner but no DACL cannot
 	// establish protected access. It exists only in memory.
@@ -60,6 +67,10 @@ func TestOwnedNativeWindowsDescriptorRefusalAndNonwritingACEs(t *testing.T) {
 	if descriptorSecure(noDACL, user, true, false) {
 		t.Fatal("descriptor without a DACL was treated as private")
 	}
+}
+
+func TestOwnedNativeWindowsNonwritingACEs(t *testing.T) {
+	user := currentTokenSID(t)
 	for _, test := range []struct {
 		name string
 		aces string
@@ -68,17 +79,22 @@ func TestOwnedNativeWindowsDescriptorRefusalAndNonwritingACEs(t *testing.T) {
 		{"inherit-only", "(A;OICIIO;FA;;;WD)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			sd := testSecurityDescriptor(t, user.String(), test.aces)
-			acl, _, err := sd.DACL()
-			if err != nil || acl == nil || acl.AceCount != 1 {
-				t.Fatal("synthetic native descriptor did not retain exactly one ACE", err)
-			}
-			if !allowedACE(acl, 0, user, true, false) {
-				t.Fatal("non-writing effective ACE was refused")
-			}
-			if allowedACE(acl, uint32(acl.AceCount), user, true, false) {
-				t.Fatal("native ACL lookup outside its actual entry count was accepted")
-			}
+			assertOwnedNonwritingACE(t, user, test.aces)
 		})
+	}
+}
+
+func assertOwnedNonwritingACE(t *testing.T, user *windows.SID, aces string) {
+	t.Helper()
+	sd := testSecurityDescriptor(t, user.String(), aces)
+	acl, _, err := sd.DACL()
+	if err != nil || acl == nil || acl.AceCount != 1 {
+		t.Fatal("synthetic native descriptor did not retain exactly one ACE", err)
+	}
+	if !allowedACE(acl, 0, user, true, false) {
+		t.Fatal("non-writing effective ACE was refused")
+	}
+	if allowedACE(acl, uint32(acl.AceCount), user, true, false) {
+		t.Fatal("native ACL lookup outside its actual entry count was accepted")
 	}
 }

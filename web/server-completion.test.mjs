@@ -129,3 +129,21 @@ test('concurrent owned encodes and nonbeneficial Brotli retain correct original 
   assert.equal(res.headers.Vary, 'Accept-Encoding');
   assert.deepEqual(res.body, incompressible);
 });
+
+test('bounded encoded cache evicts old owned representations without changing response bytes', async t => {
+  const root = await owned(t);
+  const server = createPreview('local', root);
+  t.after(() => server.close());
+  const enc = { 'accept-encoding': 'br' };
+  const source = index => Buffer.from('export const owned = "' + String(index).repeat(2048) + '";');
+  // More distinct representations than the retained entry bound, always read
+  // from the real owned file. Returning to the oldest bytes must remain valid.
+  for (const index of [...Array.from({ length: 34 }, (_, i) => i), 0]) {
+    const bytes = source(index);
+    await writeFile(path.join(root, 'ui.js'), bytes);
+    const { res } = await request(server, '/ui.js', 'GET', enc);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['Content-Encoding'], 'br');
+    assert.deepEqual(brotliDecompressSync(res.body), bytes);
+  }
+});

@@ -124,3 +124,45 @@ test('public suggestion helpers retain empty-part fallback and deduplicate bound
   const guide = { id: 'owned', title: 'Owned', summary: '' }; const document = { id: 'owned-doc', title: 'Doc', label: 'Documentation', href: '/explore#doc=owned' };
   const merged = mergeSuggestions([guide, guide], [document, document]); assert.equal(merged.length, 2); assert.equal(merged[0].label, 'Guide'); assert.match(merged[0].href, /^\/help#/);
 });
+
+test('header initial search keyboard and submit navigate to actual matching suggestions without stale completions', async t => {
+  const x = browser(t, { html: searchMarkup });
+  const requests = [];
+  globalThis.fetch = publicHelpFetcher(requests);
+  await load('header-search.js');
+  const input = x.document.querySelector('#site-search');
+  const form = x.document.querySelector('form');
+  const status = x.document.querySelector('#site-search-status');
+  const popup = x.document.querySelector('#site-search-popup');
+  const list = x.document.querySelector('#site-search-results');
+  input.value = 'policy';
+  x.event(input, 'keydown', { key: 'ArrowUp' });
+  await suggestions(x);
+  assert.ok(list.children.length > 1);
+  assert.equal(input.getAttribute('aria-activedescendant'), 'site-search-option-' + (list.children.length - 1));
+  const shiftTab = x.event(input, 'keydown', { key: 'Tab', shiftKey: true });
+  assert.ok(!shiftTab.defaultPrevented);
+  assert.equal(popup.hidden, false);
+  x.event(input, 'keydown', { key: 'Escape' });
+  input.value = 'TypeScript';
+  x.location.href = '/owned-start';
+  x.event(input, 'keydown', { key: 'Enter' });
+  await x.until(() => x.location.href !== '/owned-start');
+  assert.match(x.location.href, /^\/(?:help|explore)#/);
+  x.event(input, 'keydown', { key: 'Escape' });
+  input.value = 'policy';
+  x.location.href = '/owned-start';
+  x.event(form, 'submit');
+  await x.until(() => x.location.href !== '/owned-start');
+  assert.match(x.location.href, /^\/(?:help|explore)#/);
+  // Empty submission never navigates, and invalidating the query clears the popup.
+  input.value = '   ';
+  x.event(input, 'input');
+  x.location.href = '/owned-empty';
+  x.event(form, 'submit');
+  await x.drain();
+  assert.equal(x.location.href, '/owned-empty');
+  assert.equal(status.textContent, '');
+  assert.equal(popup.hidden, true);
+  assert.ok(requests.every(row => !row.path.includes('policy') && !row.path.includes('TypeScript')));
+});
