@@ -79,3 +79,37 @@ test('replaced configuration import dialogs never receive stale read completions
   }
   await x.action('import'); const file = x.root.querySelector('#cfg-import-file'); let reject; const old = file.onchange({ target: { files: [{ size: 1, text: () => new Promise((_, b) => { reject = b; }) }] } }); await file.onchange({ target: { files: [] } }); reject(Error('PRIVATE_CANCELLED_FILE')); await old; assert.equal(x.root.querySelector('#cfg-dialog-error').textContent, ''); assert.deepEqual(x.state.policy, before);
 });
+
+test('mobile section picker, missing-field search and enum entry chooser preserve proposal ownership', async t => {
+  const schema = { type: 'object', properties: {
+    sources: { type: 'object', propertyNames: { enum: ['own', 'alternate'] },
+      additionalProperties: { type: 'object', properties: { missingOnly: { type: 'string' } } } },
+    repository: { type: 'object', properties: { missingOnly: { type: 'string' } } },
+  } };
+  const policy = { sources: { own: {} } };
+  const x = await editor(t, policy, schema);
+  let picker = x.root.querySelector('#cfg-section-picker');
+  picker.value = 'repository'; await picker.onchange({ target: picker });
+  assert.match(x.root.querySelector('.cfg-section-head').textContent, /Repository/i);
+  assert.match(x.root.querySelector('.cfg-absent').textContent, /absent/i);
+  assert.deepEqual(x.proposal(), policy);
+  await x.action('add-root', { section: 'repository' });
+  const search = x.root.querySelector('#cfg-search');
+  search.value = 'missingOnly'; search.oninput({ target: search });
+  const add = x.root.querySelector('[data-add-select="/repository"]');
+  assert.ok(add, 'search includes supported fields not yet present');
+  assert.ok(add.querySelector('option[value="missingOnly"]'));
+  const clear = x.root.querySelector('#cfg-search');
+  clear.value = ''; clear.oninput({ target: clear });
+  picker = x.root.querySelector('#cfg-section-picker');
+  picker.value = 'sources'; await picker.onchange({ target: picker });
+  await x.action('map-add', { pointer: '/sources' });
+  const form = x.root.querySelector('#cfg-dialog-form');
+  const choice = form.querySelector('select[name="key"]');
+  assert.ok(choice, 'schema enumerates the entry identifiers rather than a free text control');
+  assert.deepEqual([...choice.querySelectorAll('option')].map(option => option.textContent), ['own', 'alternate']);
+  choice.value = 'alternate'; await form.onsubmit({ target: form, preventDefault() {} });
+  assert.deepEqual(x.proposal(), { sources: { own: {}, alternate: {} }, repository: {} });
+  assert.deepEqual(x.state.policy, policy, 'proposal does not activate saved policy');
+  assert.equal(x.saves(), 0);
+});

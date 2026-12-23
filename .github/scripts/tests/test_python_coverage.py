@@ -8,6 +8,8 @@ import importlib.util
 import io
 import json
 import os
+import runpy
+import sys
 from pathlib import Path
 import stat
 import tempfile
@@ -370,6 +372,29 @@ class AdmissionContract(unittest.TestCase):
         after = list(P.CLASS.finditer((self.output / "python-coverage.xml").read_bytes()))[1].group()
         self.assertEqual(before, after)
 
+    def test_sdk_original_selection_rejects_stale_same_head_observation(self):
+        stale = run(101, "sdk") | {"created_at": "2026-11-18T00:11:00Z"}
+        sonar = {"created_at": "2026-11-18T00:00:00Z"}
+        self.assertIsNone(P.original_sdk_candidate(
+            lambda _: {"total_count": 1, "workflow_runs": [stale]}, HEAD, "7", sonar))
+        selected = run(103, "sdk")
+        found = P.original_sdk_candidate(
+            lambda _: {"total_count": 2, "workflow_runs": [stale, selected]}, HEAD, "7", sonar)
+        self.assertEqual(found[0]["id"], 103)
+
+    def test_actual_script_entry_without_authentication_refuses_no_side_effect(self):
+        output = self.root / "no-auth-output"
+        args = [str(SCRIPT), "discover", "--source", str(self.source), "--expected-commit", COMMIT,
+                "--output", str(output)]
+        with mock.patch.object(sys, "argv", args), mock.patch.dict(os.environ, {"GITHUB_TOKEN": ""}), \
+             mock.patch("subprocess.Popen", side_effect=AssertionError("unselected process")), \
+             mock.patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("unselected network")), \
+             contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stopped:
+            runpy.run_path(str(SCRIPT), run_name="__main__")
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertEqual(out.getvalue(), "native-python-coverage-refused\n")
+        self.assertFalse(output.exists())
+
     def test_pending_selected_job_with_present_archive_waits_before_binding(self):
         observations, sleeps = [], []
         def api(path):
@@ -402,6 +427,16 @@ class AdmissionContract(unittest.TestCase):
         receipt = json.loads((self.output / "python-composite.json").read_bytes())
         self.assertEqual(receipt["original_sdk_job"]["discovery"], observation)
         self.assertEqual(receipt["original_sdk_job"]["admission"]["conclusion"], "failure")
+
+    def test_absent_original_native_sdk_has_bounded_wait_without_admission(self):
+        sleeps = []
+        def api(path):
+            if "/workflows/sdk.yml/runs?" in path:
+                return {"total_count": 0, "workflow_runs": []}
+            return self.api(path)
+        with self.assertRaisesRegex(ValueError, "native-python-coverage-unavailable"):
+            P.discover(api, SOURCE, HEAD, "7", "102", sleep=sleeps.append)
+        self.assertEqual(sleeps, [10] * 29)
 
     def test_original_identity_source_and_provider_artifact_must_still_match(self):
         for field, value in (("run", {**self.binding["run"], "created_at": "2026-11-18T00:00:01Z"}),

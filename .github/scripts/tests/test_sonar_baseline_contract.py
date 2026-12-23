@@ -343,6 +343,46 @@ class SonarBaselineContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             BASE.baseline_receipt(*args)
 
+    def test_period_observation_is_redacted_and_does_not_relax_refusal(self):
+        record = self.file("period-baseline", baseline())
+        server = self.file("period-server", SERVER)
+        rejected = period() | {"projectKey": "PRIVATE_PROJECT_MARKER", "type": "PREVIOUS_VERSION",
+                               "value": "PRIVATE_VALUE_MARKER", "inherited": True, "updatedAt": "not-a-timestamp"}
+        output = str(self.root / "period-refused")
+        self.call(["period", self.file("rejected-period", rejected), record, server, output], status=2)
+        self.assertFalse(Path(output).exists())
+        data = Path(output + ".observation.json").read_text()
+        self.assertNotIn("PRIVATE", data)
+        self.assertEqual(json.loads(data), {
+            "schema": "cq-sonar-period-observation/1", "server_matches": True,
+            "project_matches": False, "branch_matches": True, "type_matches": False,
+            "analysis_matches": False, "not_inherited": False, "updated_at_valid": False,
+            "qualified": False,
+        })
+
+    def test_period_server_change_observation_is_false_without_raw_identity(self):
+        record = self.file("period-baseline", baseline())
+        server = self.file("different-server", SERVER | {"id": "different-owned-server"})
+        output = str(self.root / "period-refused")
+        self.call(["period", self.file("correct-period", period()), record, server, output], status=2)
+        self.assertFalse(Path(output).exists())
+        data = Path(output + ".observation.json").read_text()
+        self.assertNotIn("different-owned-server", data)
+        observed = json.loads(data)
+        self.assertFalse(observed["server_matches"])
+        self.assertTrue(observed["analysis_matches"])
+        self.assertFalse(observed["qualified"])
+
+    def test_period_diagnostic_collision_does_not_change_existing_success_or_receipt(self):
+        record = self.file("period-baseline", baseline())
+        server = self.file("period-server", SERVER)
+        output = str(self.root / "period-receipt")
+        occupied = self.root / "period-receipt.observation.json"
+        occupied.write_text("owned prior observation")
+        self.call(["period", self.file("correct-period", period()), record, server, output])
+        self.assertEqual(occupied.read_text(), "owned prior observation")
+        self.assertEqual(json.loads(Path(output).read_text()), BASE.period_receipt(period(), baseline()))
+
     def test_specific_period_is_main_branch_uuid_not_project_inheritance(self):
         result = BASE.period_receipt(period(), baseline())
         self.assertEqual(ANALYSIS, result["analysis_uuid"])

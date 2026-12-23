@@ -6,6 +6,8 @@ import copy
 import importlib.util
 import io
 import os
+import runpy
+import sys
 from pathlib import Path
 import stat
 import tempfile
@@ -212,7 +214,10 @@ class Contracts(unittest.TestCase):
                            'CQ_COVERAGE_PR_HEAD': HEAD}
             with mock.patch.dict(os.environ, environment), mock.patch.object(P, 'identity', return_value=receipt()['before']) as identity:
                 P.tagged_begin(root, COMMIT, root/'go', root/'jar', 'linux', output)
-                P.tagged_retain(root, COMMIT, root/'go', root/'jar', 'linux', output, 0, 0)
+                args = ['tagged-retain', '--source', str(root), '--expected-commit', COMMIT,
+                        '--go', str(root/'go'), '--jar', str(root/'jar'), '--role', 'linux',
+                        '--output', str(output), '--vet-exit', '0', '--test-exit', '0']
+                self.assertEqual(P.main(args), 0)
                 self.assertEqual(P.read_json(output/'tagged.json')['test_exit'], 0)
                 with self.assertRaises(FileExistsError): P.tagged_retain(root, COMMIT, root/'go', root/'jar', 'linux', output, 0, 0)
                 identity.return_value = dict(receipt()['before'], wiremock_sha256='9'*64)
@@ -374,6 +379,60 @@ class Contracts(unittest.TestCase):
         with self.assertRaises(ValueError): P.sdk_ready(api, observed, SOURCE, sleep=lambda _: self.fail())
 
 
+    def test_authenticated_json_closes_response_and_refuses_duplicate_keys_or_non_success(self):
+        api = P.GitHub('owned-token', 10**15)
+        for status, body, qualified in ((200, b'{"total_count":0}', True),
+                                        (503, b'{"total_count":0}', False),
+                                        (200, b'{"same":1,"same":2}', False)):
+            response = mock.MagicMock(status=status)
+            response.__enter__.return_value = response
+            response.read1.side_effect = [body, b'']
+            with mock.patch.object(api, 'request', return_value=response):
+                if qualified:
+                    self.assertEqual(api.json(P.PREFIX + '/actions/runs/70'), {"total_count": 0})
+                else:
+                    with self.assertRaises(ValueError):
+                        api.json(P.PREFIX + '/actions/runs/70')
+            response.__exit__.assert_called_once()
+
+    def test_artifact_direct_body_is_refused_and_authenticated_connection_closed(self):
+        api = P.GitHub('owned-token', 10**15)
+        unexpected = mock.Mock()
+        with mock.patch.object(api, 'request', return_value=unexpected), self.assertRaises(ValueError):
+            api.archive(70)
+        unexpected.close.assert_called_once()
+        unexpected.read.assert_not_called()
+
+    def test_pending_original_run_is_polled_until_exact_terminal_success(self):
+        api = mock.Mock(deadline=10**15)
+        pending = run() | {'status': 'in_progress', 'conclusion': None}
+        terminal = run()
+        api.json.side_effect = [{'total_count': 0, 'workflow_runs': []},
+                                {'total_count': 1, 'workflow_runs': [pending]},
+                                {'total_count': 1, 'workflow_runs': [terminal]}]
+        sleep = mock.Mock()
+        self.assertEqual(P.discover(api, HEAD, 'pull_request', sleep=sleep), terminal)
+        self.assertEqual(sleep.call_args_list, [mock.call(5), mock.call(5)])
+
+    def test_actual_script_entry_observes_owned_retention_without_external_actions(self):
+        with tempfile.TemporaryDirectory() as name:
+            metadata = Path(name).resolve() / "metadata.json"
+            P.PC.write_new(metadata, P.PC.encoded(raw()))
+            args = [str(SCRIPT), "observe", "--metadata", str(metadata), "--audit-exit", "1"]
+            with mock.patch.object(sys, "argv", args), mock.patch.dict(os.environ, {"CQ_TAGGED_API_TOKEN": "owned-token"}), \
+                 self.assertRaises(SystemExit) as stopped:
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+            self.assertEqual(stopped.exception.code, 0)
+            self.assertNotIn("CQ_TAGGED_API_TOKEN", os.environ)
+
+    def test_sdk_job_absence_is_pending_only_before_terminal_original(self):
+        api = mock.Mock()
+        api.json.return_value = {'total_count': 0, 'jobs': []}
+        self.assertIsNone(P.sdk_job(api, run('sdk.yml') | {'status': 'in_progress'}))
+        with self.assertRaises(ValueError):
+            P.sdk_job(api, run('sdk.yml'))
+
+
 class CompleteQualificationContracts(unittest.TestCase):
     setUp = Contracts.setUp
     def prepared(self, root, hit=1):
@@ -446,6 +505,34 @@ class CompleteQualificationContracts(unittest.TestCase):
             self.assertEqual(result['resolved_holds'], ['statement_coverage', 'tagged_integration'])
             self.assertEqual(set(result['tagged']), set(P.ROLES))
             self.assertEqual(raw_path.read_bytes(), before)
+
+    def test_qualification_cli_retains_only_actual_owned_fixture_result_exclusively(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            source, union, needs, api, pin_path, artifacts = self.prepared(root)
+            needs_path, output = root/'needs.json', root/'qualified.json'
+            P.PC.write_new(needs_path, P.PC.encoded(needs))
+            environment = {'GITHUB_RUN_ID': '10', 'GITHUB_RUN_ATTEMPT': '1',
+                           'GITHUB_EVENT_NAME': 'pull_request', 'CQ_COVERAGE_PR_HEAD': HEAD,
+                           'CQ_TAGGED_API_TOKEN': 'owned-token'}
+            args = ['qualify', '--source', str(source), '--expected-commit', COMMIT,
+                    '--union', str(union), '--needs', str(needs_path), '--output', str(output),
+                    '--pins', str(pin_path), '--artifacts', str(artifacts)]
+            with mock.patch.dict(os.environ, environment), \
+                 mock.patch.object(P, 'GitHub', return_value=api), \
+                 mock.patch.object(P.PC, 'source_identity', return_value=(SOURCE, {'owned.go'})), \
+                 mock.patch.object(P, 'tagged_scope', return_value={'owned': 'a'*64}), \
+                 mock.patch.object(P, 'discover', return_value=run()), \
+                 mock.patch.object(P, 'sdk_witness', return_value={'qualified_fixture': True}), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(P.main(args), 0)
+                self.assertNotIn('CQ_TAGGED_API_TOKEN', os.environ)
+                original = output.read_bytes()
+                result = P.PC.strict_json(original)
+                self.assertTrue(result['qualified'])
+                self.assertFalse(result['production_qualified'])
+                self.assertEqual(P.main(args), 2)
+                self.assertEqual(output.read_bytes(), original)
 
     def test_canonical_shortfall_never_promotes_even_when_other_witnesses_pass(self):
         with tempfile.TemporaryDirectory() as name:

@@ -113,6 +113,27 @@ class OwnedCase(unittest.TestCase):
 
 
 class ReadinessContracts(OwnedCase):
+    def test_distinct_outside_observation_window_cannot_supply_original(self):
+        stale = workflow_run(101, "browser") | {"created_at": "2026-11-18T00:11:00Z"}
+        current = workflow_run(103, "browser")
+        sonar = {"created_at": "2026-11-18T00:00:00Z"}
+        selection = lambda _: {"total_count": 1, "workflow_runs": [stale]}
+        self.assertIsNone(I.original_browser(selection, HEAD, "7", sonar))
+        selection = lambda _: {"total_count": 2, "workflow_runs": [stale, current]}
+        found = I.original_browser(selection, HEAD, "7", sonar)
+        self.assertEqual(found[0]["id"], 103)
+
+    def test_absent_and_queued_producer_do_not_admit_artifact(self):
+        self.assertIsNone(I.selected_producer([], "linux"))
+        queued = dict(self.jobs[0], status="queued", steps=[])
+        self.assertIsNone(I.selected_producer([queued], "linux"))
+
+    def test_unsupported_module_source_refused_without_execution(self):
+        path = self.directory / "owned-nonpython.txt"
+        path.write_text("not executable")
+        with self.assertRaisesRegex(ValueError, "^browser-intake-refused$"):
+            I.module("owned_fixture", path)
+
     def test_missing_original_uses_finite_readiness_observations_not_a_new_run(self):
         waits = []
         def absent(path):
@@ -267,6 +288,7 @@ class SourceAndPinsContracts(OwnedCase):
             I.downloaded_archive(path)
         (path / "unexpected.zip").unlink()
         self.assertEqual(I.downloaded_archive(path), self.raw["linux"])
+        self.assertEqual(I.downloaded_archive(path / "owned.zip"), self.raw["linux"])
         if hasattr(os, "symlink") and os.name == "posix":
             alias = self.directory / "download-alias"
             alias.symlink_to(path, target_is_directory=True)

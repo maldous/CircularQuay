@@ -307,6 +307,20 @@ def baseline_receipt(identity: dict, metadata: bytes, task_doc: dict, analyses: 
             "new_line_scope": "SCM dates after ancestor UTC day floor; may include earlier same-day changes, not an exact Git diff"}
 
 
+def period_observation(value: dict, baseline: dict, server_matches: bool) -> dict:
+    """Redacted diagnostic only: never persist response values or qualify a period."""
+    updated = value.get("updatedAt")
+    valid_timestamp = (type(updated) is int or isinstance(updated, str) and
+                       re.fullmatch(r"[1-9][0-9]{0,19}", updated) is not None) and int(updated) > 0
+    return {"schema": "cq-sonar-period-observation/1", "server_matches": server_matches,
+            "project_matches": value.get("projectKey") == "cq",
+            "branch_matches": value.get("branchKey") == baseline.get("branch"),
+            "type_matches": value.get("type") == "SPECIFIC_ANALYSIS",
+            "analysis_matches": value.get("value") == baseline.get("analysis_uuid"),
+            "not_inherited": value.get("inherited") is False,
+            "updated_at_valid": valid_timestamp, "qualified": False}
+
+
 def period_receipt(value: dict, baseline: dict) -> dict:
     require(baseline.get("schema") == "cq-sonar-unqualified-baseline/1" and baseline.get("qualified") is False)
     validate_identity(baseline.get("source", {}))
@@ -409,8 +423,16 @@ def execute(command: str, args: list[str]) -> str | None:
         return result["analysis_uuid"]
     elif command == "period":
         baseline = document(read_owned(args[1]))
-        require(server_identity(document(read_owned(args[2]))) == baseline["source"]["server"])
-        save(args[3], period_receipt(document(read_owned(args[0])), baseline))
+        server_matches = server_identity(document(read_owned(args[2]))) == baseline["source"]["server"]
+        value = document(read_owned(args[0]))
+        # Best-effort evidence only. Missing/unwritable/occupied diagnostic
+        # output does not create a new condition for the existing readback gate.
+        try:
+            save(args[3] + ".observation.json", period_observation(value, baseline, server_matches))
+        except (ValueError, OSError):
+            pass
+        require(server_matches)
+        save(args[3], period_receipt(value, baseline))
     elif command == "current":
         save(args[4], current_receipt(*(document(read_owned(path)) for path in args[:4])))
     elif command == "denominators":

@@ -581,8 +581,10 @@ class CompleteBoundaryContracts(unittest.TestCase):
         data = 'x😀\ny\n'.encode()
         blob = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
         listing = f'100644 blob {blob}\tweb/owned.js\0'.encode()
-        with mock.patch.object(P, 'git', return_value=listing), mock.patch.object(P, 'private_read', return_value=data):
+        with mock.patch.object(P, 'git', return_value=listing + b'100644 blob ' + b'0'*40 + b'\tREADME.md\0'), \
+             mock.patch.object(P, 'private_read', return_value=data) as read:
             files = P.inventory(Path('/owned'))
+            read.assert_called_once_with(Path('/owned/web/owned.js'), P.MAX_SOURCE)
         self.assertEqual(files['web/owned.js']['units'], 6)
         self.assertEqual(files['web/owned.js']['sha256'], P.digest(data))
         self.assertNotIn('starts', P.public_inventory(files)['web/owned.js'])
@@ -788,6 +790,56 @@ class CompleteBoundaryContracts(unittest.TestCase):
                 runpy.run_path(str(SCRIPT), run_name='__main__')
             self.assertEqual(stopped.exception.code, 2)
             self.assertEqual(error.getvalue(), P.REFUSAL + '\n')
+
+
+    def test_owned_capture_io_failure_never_reports_eof_or_partial_success(self):
+        stream = mock.Mock()
+        stream.read.side_effect = [b'abc', OSError('synthetic private detail')]
+        state = {'bytes': 0, 'parts': [], 'eof': False, 'error': False}
+        event = P.threading.Event()
+        P.capture_stream(stream, 10, state, event)
+        self.assertEqual(state, {'bytes': 3, 'parts': [b'abc'], 'eof': False, 'error': True})
+        self.assertTrue(event.is_set())
+
+    def test_probe_refuses_if_owned_stop_does_not_complete_within_deadline(self):
+        process = mock.Mock(pid=42)
+        process.poll.return_value = None
+        process.wait.side_effect = P.subprocess.TimeoutExpired('owned probe', 3)
+        with mock.patch.object(P.os, 'killpg', create=True) as kill:
+            with self.assertRaises(P.InvalidEvidence):
+                P.stop_probe(process)
+        if P.os.name == 'posix':
+            kill.assert_called_once_with(42, P.signal.SIGKILL)
+        else:
+            process.kill.assert_called_once()
+        process.wait.assert_called_once_with(timeout=3)
+
+    def test_exact_counter_ranges_keep_disjoint_siblings_and_refuse_crossing(self):
+        def spans(values):
+            return [{'startOffset': a, 'endOffset': b, 'count': c} for a,b,c in values]
+        valid = [[0,20,1],[2,5,0],[5,8,1],[10,15,0]]
+        self.assertEqual(P.checked_ranges(spans(valid), 20), valid)
+        with self.assertRaises(P.InvalidEvidence):
+            P.checked_ranges(spans([[0,20,1],[2,8,0],[5,10,1]]), 20)
+
+    def test_native_zero_range_intersection_is_symmetric_and_positive_new_range_survives(self):
+        outer, inner, disjoint = [2,12,0], [5,10,0], [13,15,0]
+        self.assertIs(P.zero_intersection(inner, outer), inner)
+        self.assertIsNone(P.zero_intersection(inner, disjoint))
+        self.assertEqual(P.merge_node_ranges([[0,20,1], inner], [[0,20,1], outer, [15,17,1]]),
+                         [[0,20,2], inner, [15,17,1]])
+        representative = report_script(0)['functions'][1]
+        before = copy.deepcopy(representative)
+        coarse = copy.deepcopy(representative)
+        coarse['block'] = False
+        coarse['ranges'] = [coarse['ranges'][0]]
+        P.update_node_function(representative, coarse)
+        self.assertEqual(representative, before, 'coarse replay may not replace original block counters')
+
+    def test_lcov_non_utf8_bytes_refuse_without_decoder_detail(self):
+        with self.assertRaises(P.InvalidEvidence) as refused:
+            P.parse_lcov(b'\xff', FILES)
+        self.assertEqual(str(refused.exception), P.REFUSAL)
 
 
 if __name__ == '__main__':

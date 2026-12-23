@@ -238,6 +238,7 @@ class BuildExploreOwnedContracts(unittest.TestCase):
         source = '<p onclick="bad">safe <a href="javascript:bad">text</a><a href="https://example.invalid/?a=1&amp;b=2" title="owned" onclick="bad">ok</a><img src="https://image.example.invalid" alt="remote"><img src="/explore-content/assets/owned.svg" alt="owned"><source srcset="/explore-content/assets/owned.svg"><code class="language-go" style="bad">x</code><section class="explore-details">body</section><svg>opaque</svg></p>'
         self.assertEqual('<p>safe text<a href="https://example.invalid/?a=1&amp;b=2" title="owned">ok</a><img alt="remote"><img src="/explore-content/assets/owned.svg" alt="owned"><source srcset="/explore-content/assets/owned.svg"><code class="language-go">x</code><section class="explore-details">body</section>opaque</p>', EXPLORE.sanitize_rendered_html(source))
         self.assertEqual('<p>a<br>b</p>', EXPLORE.sanitize_rendered_html('<p>a<br/>b</p>'))
+        self.assertEqual('<p>&#65;&#x41;&amp;</p>', EXPLORE.sanitize_rendered_html('<p>&#65;&#x41;&amp;</p>'))
         self.assertIsNone(EXPLORE.RenderedHtmlSanitizer.valid_href("#raw"))
         self.assertEqual("/explore#doc=owned", EXPLORE.RenderedHtmlSanitizer.valid_href("/explore#doc=owned"))
         self.assertEqual("/explore-content/assets/owned.svg", EXPLORE.RenderedHtmlSanitizer.valid_href("/explore-content/assets/owned.svg"))
@@ -268,6 +269,7 @@ class BuildExploreFullSnapshotContracts(unittest.TestCase):
             "![remote](https://image.example.invalid/owned.svg)\n\n"
             "<picture><source srcset=\"assets/icon.svg 1x\"><img src=\"assets/icon.svg\" alt=\"raw\"></picture>\n\n"
             "<img src=\"assets/missing.svg\" alt=\"missing raw\">\n\n"
+            "<img src=\"assets/unlisted.svg\" alt=\"unlisted raw\">\n\n"
             "<details><summary>Owned details</summary>Details &amp; content</details>\n\n"
             "<script>forbidden-script</script>\n\n"
             "~~deleted~~ **bold** `code`\n\n"
@@ -368,6 +370,8 @@ class BuildExploreFullSnapshotContracts(unittest.TestCase):
         digest = hashlib.sha256(self.asset_bytes).hexdigest()
         self.assertIn('/explore-content/assets/' + digest + '.svg', html)
         self.assertNotIn('src="assets/', html)
+        self.assertIn("unlisted raw", html)
+        self.assertNotIn('src="assets/unlisted.svg"', html)
         provenance = json.loads((self.content / "manifest.json").read_bytes())
         self.assertGreater(provenance["rawHtmlSanitized"]["README.md"], 0)
         self.assertTrue(any(r["uri"] == "https://image.example.invalid/owned.svg" for r in provenance["externalImagesRenderedAsLinks"]))

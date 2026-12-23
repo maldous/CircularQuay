@@ -7,6 +7,8 @@ import importlib.util
 import io
 import json
 import os
+import runpy
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -415,6 +417,21 @@ class SourceUnionIntakeContracts(unittest.TestCase):
         self.assertEqual(1, result)
         self.assertEqual("source-union-intake-refused\n", output.getvalue())
         self.assertFalse((self.root / "out").exists())
+
+
+    def test_actual_script_entry_without_authentication_refuses_before_external_effect(self):
+        output = self.root / "no-auth-output"
+        script = Path(INTAKE.__file__).resolve()
+        args = [str(script), "discover", "--source", str(self.source),
+                "--expected-commit", SOURCE["commit"], "--output", str(output)]
+        with mock.patch.object(sys, "argv", args), mock.patch.dict(os.environ, {"GITHUB_TOKEN": ""}), \
+             mock.patch("subprocess.Popen", side_effect=AssertionError("unselected process")), \
+             mock.patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("unselected network")), \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out, self.assertRaises(SystemExit) as stopped:
+            runpy.run_path(str(script), run_name="__main__")
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertEqual(out.getvalue(), "source-union-intake-refused\n")
+        self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

@@ -102,3 +102,30 @@ test('identity and read-count component contracts reject malformed typed values 
   for (const value of [-1, NaN, Infinity, 0.5, '1', 1n, undefined]) assert.equal(isValidAssetReadCount(value), false);
   for (const value of [0, 1, Number.MAX_SAFE_INTEGER]) assert.equal(isValidAssetReadCount(value), true);
 });
+
+test('concurrent owned encodes and nonbeneficial Brotli retain correct original representation', async t => {
+  const { createHash } = await import('node:crypto');
+  const { brotliCompressSync, constants } = await import('node:zlib');
+  const root = await owned(t);
+  const compressible = Buffer.from('export const synthetic = "' + 'owned'.repeat(4096) + '";');
+  await writeFile(path.join(root, 'ui.js'), compressible);
+  const server = createPreview('local', root);
+  t.after(() => server.close());
+  const concurrent = await Promise.all(Array.from({ length: 6 }, () => request(server, '/ui.js', 'GET', { 'accept-encoding': 'br' })));
+  for (const { res } of concurrent) {
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['Content-Encoding'], 'br');
+    assert.deepEqual(brotliDecompressSync(res.body), compressible);
+  }
+  // A deterministic, high-entropy owned byte fixture exercises the real
+  // compressor's nonbeneficial result. No malformed native read or counter.
+  const incompressible = Buffer.concat(Array.from({ length: 128 }, (_, index) =>
+    createHash('sha256').update('synthetic-owned-' + index).digest()));
+  assert.ok(brotliCompressSync(incompressible, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }).length >= incompressible.length);
+  await writeFile(path.join(root, 'ui.js'), incompressible);
+  const { res } = await request(server, '/ui.js', 'GET', { 'accept-encoding': 'br' });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers['Content-Encoding'], undefined);
+  assert.equal(res.headers.Vary, 'Accept-Encoding');
+  assert.deepEqual(res.body, incompressible);
+});

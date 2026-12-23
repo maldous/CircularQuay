@@ -156,3 +156,50 @@ test('stored invalid/blocked state remains memory-local while grant/profile/scop
   x.route('operator/grants'); x.change('#persona', 'Global administrator'); x.action('edit'); const current = x.node('#record-form [name=profile]').value; x.node('#record-form [name=profile]').value = 'unknown'; x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /Unknown profile/); x.node('#record-form [name=profile]').value = current; x.node('#record-form [name=tenant]').value = 'different-tenant'; x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /Cross-tenant/); x.action('close-dialog');
   x.route('operator/roles'); x.action('edit'); x.node('#record-form [name=scope]').value = '*'; x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /explicit bounded scope/); assert.equal(profile.custody, remoteModel.collections.profiles.rows[0].custody);
 });
+
+test('actual local context and table filter controls preserve saved rows and clear simulated activation', t => {
+  const x = fixture(t); x.route('environments');
+  const before = structuredClone(x.observed.state.collections.environments.rows);
+  const next = before.find(row => row.name !== x.observed.state.context);
+  assert.ok(next, 'owned alternate local context');
+  x.observed.state.generation = 'synthetic-prior-generation';
+  x.change('#context', next.name);
+  assert.equal(x.saved().context, next.name);
+  assert.equal(x.saved().generation, 'none');
+  assert.match(x.notice(), /simulated activation cleared/);
+  const status = before[0].status;
+  x.change('#filter', status);
+  assert.match(x.root.textContent, new RegExp(`${before.filter(row => row.status === status).length} of ${before.length} records`));
+  x.change('#filter', '');
+  assert.match(x.root.textContent, new RegExp(`${before.length} of ${before.length} records`));
+  assert.deepEqual(x.observed.state.collections.environments.rows, before);
+});
+
+test('remote surface picker changes presentation route only', t => {
+  const x = fixture(t, 'remote');
+  x.change('#scope', 'Operator');
+  assert.equal(x.location.hash, '#/operator/overview');
+  x.window.dispatchEvent({ type: 'hashchange' });
+  assert.match(x.root.textContent, /OPERATOR CONSOLE/);
+  assert.equal(x.root.querySelector('input[type=password]'), null);
+  x.change('#scope', 'Account');
+  assert.equal(x.location.hash, '#/account/overview');
+  x.window.dispatchEvent({ type: 'hashchange' });
+  assert.match(x.root.textContent, /YOUR ACCOUNT/);
+});
+
+test('local configuration and workbench delegated callbacks retain safe draft lifecycle', t => {
+  const x = fixture(t);
+  x.observed.hooks.changed(true);
+  assert.equal(x.event(x.window, 'beforeunload').defaultPrevented, true);
+  x.observed.hooks.changed(false);
+  assert.notEqual(x.event(x.window, 'beforeunload').defaultPrevented, true);
+  x.observed.hooks.save();
+  assert.deepEqual(x.saved().policy, x.observed.state.policy);
+  x.route('workbench');
+  x.observed.hooks.changed(true);
+  assert.equal(x.event(x.window, 'beforeunload').defaultPrevented, true);
+  x.observed.hooks.changed(false);
+  x.observed.hooks.reset();
+  assert.equal(x.location.hash, '#/settings');
+});
