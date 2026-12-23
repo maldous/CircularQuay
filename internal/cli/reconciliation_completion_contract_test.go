@@ -246,3 +246,16 @@ func TestCLICompletionReconciliationDefaultRecordWriterPersistsOwnedState(t *tes
 		t.Fatalf("default reconciliation record writer changed durable state: %v", err)
 	}
 }
+
+// Native observed activation owns a real no-op and cancellation boundary.
+// Neither case opens a service manager or invokes a service command.
+func TestObservedActivationNativeNoOpAndCancellation(t *testing.T) {
+	ctx := context.Background()
+	if err := activateObservedTarget(ctx, model.Target{Activation: "none"}); err != nil {
+		t.Fatal("native no-op activation failed", err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	err := activateObservedTarget(ctx, model.Target{Service: "CQ_SYNTHETIC_NEVER_OPENED", Activation: "restart"})
+	cliCompletionFault(t, err, fault.Apply, "activation canceled")
+}
