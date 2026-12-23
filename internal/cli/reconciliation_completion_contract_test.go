@@ -232,3 +232,17 @@ func TestCLICompletionUnsupportedCompletionAndMissingBootstrap(t *testing.T) {
 		t.Fatal("unknown completion selected effect")
 	}
 }
+
+// The private reconciler's nil writer selects its actual protected metadata
+// store. This owned synthetic record exercises the fallback without activation.
+func TestCLICompletionReconciliationDefaultRecordWriterPersistsOwnedState(t *testing.T) {
+	store, workload, generation := reconciliationFixture(t)
+	record := generationRecord(workload, generation, "resolved")
+	if err := (targetReconciler{store: store}).writeRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.Read(generation.Workload)
+	if err != nil || stored.Workload != record.Workload || stored.Generation != record.Generation || stored.State != record.State {
+		t.Fatalf("default reconciliation record writer changed durable state: %v", err)
+	}
+}

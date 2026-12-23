@@ -268,3 +268,21 @@ func assertFilesystemLifetimeFault(t *testing.T, err error, kind fault.Kind, ope
 		t.Fatal("refusal retained upstream diagnostic or cause")
 	}
 }
+
+// An existing but incomplete release must not be selected as accepted merely
+// because the commit-named directory exists.
+func TestFilesystemLifetimeContractExistingIncompleteReleaseWithholdsDestination(t *testing.T) {
+	fixture := newRepositoryLifecycleFixture(t)
+	if err := platform.EnsurePrivateDirectory(fixture.releaseDirectory()); err != nil {
+		t.Fatal(err)
+	}
+	releases, destination, accepted, err := fixture.store.releaseDestination(context.Background(),
+		fixture.commit, map[string]string{"values.json": fixture.object})
+	assertFilesystemLifetimeFault(t, err, fault.Trust, "release_missing")
+	if releases != "" || destination != "" || accepted || len(fixture.calls) != 0 {
+		t.Fatal("incomplete release selected a destination or entered Git")
+	}
+	if _, err := os.Stat(fixture.releaseDirectory()); err != nil {
+		t.Fatal("incomplete existing release was changed", err)
+	}
+}

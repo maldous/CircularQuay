@@ -158,3 +158,27 @@ func (encrypter softwareLifetimeEncrypter) EncryptWithAuthData(plaintext, aad []
 	encrypter.after()
 	return envelope, err
 }
+
+// The per-call constructor collaborator owns a defensive failure boundary.
+// This does not assert that the current fixed-profile native JOSE constructor
+// can fail with a valid key; it verifies the existing error/lifetime contract
+// if that dependency reports a failure.
+func TestSoftwareLifetimeBoundaryConstructorFailureClearsResolverKey(t *testing.T) {
+	resolver := &softwareResolver{key: softwareTestKEK()}
+	adapter := softwareAdapter(t, resolver)
+	association, binding := softwareFixture()
+	plaintext := softwareTestDEK()
+	before := bytes.Clone(plaintext)
+	calls := 0
+	factory := func(jose.ContentEncryption, jose.Recipient, *jose.EncrypterOptions) (jose.Encrypter, error) {
+		calls++
+		return nil, errors.New("synthetic constructor failure")
+	}
+	result, err := adapter.wrapWithEncrypter(context.Background(), WrapRequest{
+		Association: association, Context: binding, Plaintext: plaintext,
+	}, factory)
+	assertSoftwareLifetimeFault(t, err, fault.Trust, "software_encrypter")
+	if calls != 1 || result.Ciphertext != nil || result.Receipt != (KMSReceipt{}) || !resolver.allCleared() || !bytes.Equal(plaintext, before) {
+		t.Fatal("constructor failure retained resolver key, changed caller bytes or released a partial result")
+	}
+}
