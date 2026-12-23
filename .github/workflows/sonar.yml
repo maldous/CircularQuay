@@ -162,4 +162,3 @@ jobs:
           path: ${{ env.CQ_SONAR_EVIDENCE }}
           if-no-files-found: error
           retention-days: 14
-

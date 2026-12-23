@@ -386,15 +386,17 @@ class SourceUnionIntakeContracts(unittest.TestCase):
         self.assertEqual(1, workflow.count("  actions: read"))
         self.assertEqual(INTAKE.UNION_JOB, "Authoritative complete Source qualification")
         self.assertNotIn("actions: write", workflow)
-        self.assertIn('unset CQ_SOURCE_UNION_TOKEN', workflow)
-        self.assertLess(workflow.index('unset CQ_SOURCE_UNION_TOKEN'), workflow.index('go test -count=1'))
-        self.assertIn('GITHUB_TOKEN="$source_union_token" python -I -S -B .github/scripts/source_union_intake.py consume', workflow)
-        self.assertIn('source_union_token=\'\'', workflow)
-        self.assertIn('fail "source-platform-union-unavailable-or-refused"', workflow)
-        self.assertIn('coverage-linux-original.out', workflow)
-        self.assertIn('if (covered != total) exit 1', workflow)
-        self.assertIn('go test -count=1 -p 1 -tags=integration', workflow)
-        commands = [line for line in workflow.splitlines() if ' -m unittest -v test_go_mcp_coverage ' in line]
+        self.assertEqual(workflow.count('run: exec bash --noprofile --norc -eo pipefail .github/scripts/run-sonar-evidence.sh'), 1)
+        evidence_script = (root / ".github/scripts/run-sonar-evidence.sh").read_text()
+        self.assertIn('unset CQ_SOURCE_UNION_TOKEN', evidence_script)
+        self.assertLess(evidence_script.index('unset CQ_SOURCE_UNION_TOKEN'), evidence_script.index('go test -count=1'))
+        self.assertIn('GITHUB_TOKEN="$source_union_token" python -I -S -B .github/scripts/source_union_intake.py consume', evidence_script)
+        self.assertIn('source_union_token=\'\'', evidence_script)
+        self.assertIn('fail "source-platform-union-unavailable-or-refused"', evidence_script)
+        self.assertIn('coverage-linux-original.out', evidence_script)
+        self.assertIn('if (covered != total) exit 1', evidence_script)
+        self.assertIn('go test -count=1 -p 1 -tags=integration', evidence_script)
+        commands = [line for line in evidence_script.splitlines() if ' -m unittest -v test_go_mcp_coverage ' in line]
         self.assertEqual(len(commands), 1)
         selected = commands[0].split(' -m unittest -v ', 1)[1].split(' >>', 1)[0].split()
         original = {'test_go_mcp_coverage', 'test_retain_audit_evidence', 'test_sdk_python_check',
@@ -405,7 +407,7 @@ class SourceUnionIntakeContracts(unittest.TestCase):
                     'test_source_union_intake'}
         self.assertTrue(original <= set(selected))
         self.assertEqual(len(selected), len(set(selected)))
-        self.assertIn('".github/scripts/source_union_intake.py"', workflow)
+        self.assertIn('".github/scripts/source_union_intake.py"', evidence_script)
 
     def test_main_refuses_without_authentication_and_prints_only_fixed_failure(self):
         with mock.patch.dict(os.environ, {"GITHUB_TOKEN": ""}), mock.patch("sys.stdout", new_callable=io.StringIO) as output:

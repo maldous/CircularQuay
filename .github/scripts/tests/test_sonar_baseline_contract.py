@@ -427,7 +427,7 @@ class SonarBaselineContracts(unittest.TestCase):
 
     def test_workflow_prevents_checkout_bytecode_and_keeps_both_strict_source_fences(self):
         root = Path(__file__).parents[3]
-        workflow = (root / ".github/workflows/sonar.yml").read_text()
+        workflow = (root / ".github/scripts/run-sonar-evidence.sh").read_text()
         closure = 'export PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX="$root/python-cache"'
         self.assertEqual(1, workflow.count(closure))
         self.assertLess(workflow.index(closure), workflow.index('if python -m venv'))
