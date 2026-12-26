@@ -51,6 +51,10 @@ func validateIdentityAuthority(name string, authority model.IdentityAuthority) e
 	if !secureEndpoint(authority.Issuer, false) || !secureEndpoint(authority.JWKSURL, false) || !sameIdentityOrigin(authority) || !validAudience(authority.Audience) {
 		return invalid("identity_trust")
 	}
+	return validateIdentityAuthorityTail(authority)
+}
+
+func validateIdentityAuthorityTail(authority model.IdentityAuthority) error {
 	if !validTrustStoreDeclaration(authority) {
 		return invalid("identity_trust_store")
 	}

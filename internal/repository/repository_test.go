@@ -270,6 +270,28 @@ func TestFetchTemporaryIsRepositoryScoped(t *testing.T) {
 	}
 }
 
+func TestRepositoryCoverageQualificationSeamsPreserveRefusals(t *testing.T) {
+	t.Run("quota insufficient", func(t *testing.T) {
+		err := assertRepositoryQuotaWith("synthetic", func(string, quota.Limits) error { return quota.ErrInsufficient })
+		assertRepositoryRefusalFault(t, err, fault.Unavailable, "disk_quota")
+	})
+	t.Run("temporary protection", func(t *testing.T) {
+		wanted := fault.New(fault.Trust, "private directory permissions")
+		cleanup, err := prepareFetchTemporaryWith(&store{repo: model.Repository{Directory: t.TempDir()}}, func(string) error { return nil }, func(string) error { return wanted })
+		if err != wanted || cleanup != nil {
+			t.Fatal("protected temporary refusal changed")
+		}
+	})
+}
+
+func TestGitEnvironmentNativeRefusalIsUnchanged(t *testing.T) {
+	wanted := errors.New("synthetic native environment refusal")
+	environment, err := (&store{}).environmentWithNative(false, false, func() ([]string, error) { return nil, wanted })
+	if err != wanted || environment != nil {
+		t.Fatal("native environment refusal changed")
+	}
+}
+
 func TestRepositoryQuotaLimitsRequireReleaseReserve(t *testing.T) {
 	if err := quota.Check(fixtureQuota{quota.Status{HardBytes: maximumRepositoryBytes + maximumReleaseBytes, HardInodes: maximumRepositoryInodes + maximumFiles + repositoryTemporaryInodes, UserEnforced: true}}, "synthetic", repositoryQuotaLimits()); err != nil {
 		t.Fatalf("boundary quota rejected: %v", err)

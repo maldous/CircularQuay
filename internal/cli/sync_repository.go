@@ -138,6 +138,10 @@ func repositorySourcePath(release, declared string) (string, error) {
 	if !policy.ValidRepositoryPath(path) || !filepath.IsAbs(release) {
 		return "", fault.New(fault.Trust, repositorySourceOperation)
 	}
+	return repositorySourceCandidate(release, path)
+}
+
+func repositorySourceCandidate(release, path string) (string, error) {
 	candidate := filepath.Join(release, filepath.FromSlash(path))
 	relative, err := filepath.Rel(release, candidate)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {

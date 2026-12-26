@@ -38,6 +38,16 @@ func TestGCPOrchestrationBoundaryContractAdmissionPrecedesFactory(t *testing.T) 
 	}
 }
 
+func TestGCPOrchestrationBoundaryContractDefaultFactoryConstructsWithoutAccess(t *testing.T) {
+	access, err := newGCPSecretAccess(context.Background(), model.Source{Account: "synthetic-service-account"})
+	if err != nil || access.access == nil || access.close == nil {
+		t.Fatalf("default factory did not construct a contained client: %#v, %v", access, err)
+	}
+	if err := access.close(); err != nil {
+		t.Fatal("default factory client close", err)
+	}
+}
+
 func TestGCPOrchestrationBoundaryContractConstructionFailureIsSanitized(t *testing.T) {
 	calls := 0
 	connect := func(ctx context.Context, options ...option.ClientOption) (*secretmanager.Client, error) {

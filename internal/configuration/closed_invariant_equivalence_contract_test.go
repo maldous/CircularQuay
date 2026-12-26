@@ -50,6 +50,10 @@ func TestClosedInvariantConfigurationOptionalFragmentHelperContracts(t *testing.
 	if !validFragmentSources(map[string]json.RawMessage{}, nil) || !validFragmentWorkloads(map[string]json.RawMessage{}) {
 		t.Fatal("private optional-declaration helper contract changed")
 	}
+	fieldsWithNoDeclarations := map[string]json.RawMessage{"sources": json.RawMessage(`{}`)}
+	if validFragmentSources(fieldsWithNoDeclarations, map[string]model.Source{"data": {Type: "env"}}) {
+		t.Fatal("fragment accepted a typed source missing from its raw declaration")
+	}
 	fields := map[string]json.RawMessage{"workloads": json.RawMessage(`[]`)}
 	if validFragmentWorkloads(fields) {
 		t.Fatal("non-object workload declarations accepted")

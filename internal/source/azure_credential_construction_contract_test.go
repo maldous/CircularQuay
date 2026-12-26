@@ -165,6 +165,17 @@ func TestAzureCredentialConstructionContractManagedExplicitClientAndConstructorR
 	}
 }
 
+func TestAzureCredentialConstructionContractDefaultManagedConstructorIsLazy(t *testing.T) {
+	for _, name := range azureCredentialConstructionMetadataNames() {
+		t.Setenv(name, "")
+	}
+	credential, err := azureManagedCredential(model.Source{Account: "synthetic-tenant", Profile: "synthetic-client"})
+	bound, ok := credential.(tenantCredential)
+	if err != nil || !ok || bound.tenant != "synthetic-tenant" || bound.credential == nil {
+		t.Fatalf("default managed constructor did not return a bound lazy credential: %#v, %v", credential, err)
+	}
+}
+
 func assertAzureManagedConstruction(t *testing.T, phase string) {
 	t.Helper()
 	source := model.Source{Account: "synthetic-tenant", Profile: "synthetic-client"}

@@ -12,24 +12,36 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
+// windowsService isolates the SCM operations used by the restart state machine.
+// Production receives the concrete manager service; tests use only synthetic state.
+type windowsService interface {
+	Query() (svc.Status, error)
+	Control(svc.Cmd) (svc.Status, error)
+	Start(...string) error
+}
+
 func activateNative(ctx context.Context, target model.Target) error {
+	return activateNativeWith(ctx, target, mgr.Connect, (*mgr.Mgr).OpenService, (*mgr.Mgr).Disconnect, (*mgr.Service).Close, restartService[*mgr.Service])
+}
+
+func activateNativeWith[M any, S windowsService](ctx context.Context, target model.Target, connect func() (M, error), open func(M, string) (S, error), disconnect func(M) error, close func(S) error, restart func(context.Context, S) error) error {
 	if target.Activation != "restart" {
 		return fault.New(fault.Unsupported, "SCM reload is service specific")
 	}
-	m, err := mgr.Connect()
+	m, err := connect()
 	if err != nil {
 		return fault.New(fault.Apply, "connect service manager")
 	}
-	defer m.Disconnect()
-	s, err := m.OpenService(target.Service)
+	defer disconnect(m)
+	s, err := open(m, target.Service)
 	if err != nil {
 		return fault.New(fault.Apply, "open declared service")
 	}
-	defer s.Close()
-	return restartService(ctx, s)
+	defer close(s)
+	return restart(ctx, s)
 }
 
-func restartService(ctx context.Context, service *mgr.Service) error {
+func restartService[S windowsService](ctx context.Context, service S) error {
 	status, err := service.Query()
 	if err != nil {
 		return fault.New(fault.Apply, "query declared service")
@@ -46,7 +58,7 @@ func restartService(ctx context.Context, service *mgr.Service) error {
 	return startWhenStopped(ctx, service)
 }
 
-func stopService(ctx context.Context, service *mgr.Service) error {
+func stopService[S windowsService](ctx context.Context, service S) error {
 	if ctx.Err() != nil {
 		return fault.New(fault.Apply, "activation canceled")
 	}
@@ -56,7 +68,7 @@ func stopService(ctx context.Context, service *mgr.Service) error {
 	return nil
 }
 
-func startWhenStopped(ctx context.Context, service *mgr.Service) error {
+func startWhenStopped[S windowsService](ctx context.Context, service S) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -73,7 +85,7 @@ func startWhenStopped(ctx context.Context, service *mgr.Service) error {
 	return nil
 }
 
-func waitForStopped(ctx context.Context, ticker *time.Ticker, service *mgr.Service) error {
+func waitForStopped[S windowsService](ctx context.Context, ticker *time.Ticker, service S) error {
 	for {
 		select {
 		case <-ctx.Done():

@@ -42,8 +42,12 @@ func launchDirectory(work model.Workload, generation model.Generation, executabl
 }
 
 func workingDirectory(configured string) (string, error) {
+	return workingDirectoryWith(configured, os.Getwd)
+}
+
+func workingDirectoryWith(configured string, getwd func() (string, error)) (string, error) {
 	if configured == "" {
-		current, err := os.Getwd()
+		current, err := getwd()
 		if err != nil {
 			return "", fault.New(fault.Trust, "working directory unavailable")
 		}
@@ -78,10 +82,14 @@ func trustedPATHValue(value string) error {
 }
 
 func trustedLaunchDirectory(path string) (string, error) {
+	return trustedLaunchDirectoryWith(path, filepath.EvalSymlinks)
+}
+
+func trustedLaunchDirectoryWith(path string, evaluateSymlinks func(string) (string, error)) (string, error) {
 	if !filepath.IsAbs(path) || !resolvedPathIsOriginal(path) {
 		return "", fault.New(fault.Trust, "absolute trusted directory required")
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := evaluateSymlinks(path)
 	if err != nil || !filepath.IsAbs(resolved) {
 		return "", fault.New(fault.Trust, "trusted directory unavailable")
 	}

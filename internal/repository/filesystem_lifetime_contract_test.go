@@ -187,6 +187,18 @@ func TestFilesystemLifetimeContractReleaseLookupFailureReturnsWholeZero(t *testi
 	}
 }
 
+func TestFilesystemLifetimeContractReleaseProtectionRefusalReturnsWholeZero(t *testing.T) {
+	fixture := newRepositoryLifecycleFixture(t)
+	wanted := fault.New(fault.Trust, "private directory permissions")
+	releases, destination, accepted, err := fixture.store.releaseDestinationWithOperations(context.Background(), fixture.commit, map[string]string{"values.json": fixture.object}, func(string) error { return nil }, func(string) error { return wanted }, func(string) (os.FileInfo, error) {
+		t.Fatal("release lookup followed a refused protection check")
+		return nil, nil
+	})
+	if err != wanted || releases != "" || destination != "" || accepted {
+		t.Fatal("release protection refusal changed result")
+	}
+}
+
 func prepareFilesystemLifetime(t *testing.T, store *store) func() {
 	t.Helper()
 	cleanup, err := prepareCurrentVerificationTemporary(store)

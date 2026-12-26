@@ -175,11 +175,12 @@ type Options struct {
 
 // Service is a bounded interface over an already enrolled resolver.
 type Service struct {
-	configured model.Policy
-	backend    Backend
-	options    Options
-	now        func() time.Time
-	dpopStore  dpop.Store
+	configured        model.Policy
+	backend           Backend
+	options           Options
+	now               func() time.Time
+	dpopStore         dpop.Store
+	newStdioTransport func() sdk.Transport
 }
 
 // New validates policy before exposing any protocol transport.
@@ -197,7 +198,7 @@ func New(p model.Policy, backend Backend, options Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{configured: p, backend: backend, options: options, now: time.Now, dpopStore: replay}, nil
+	return &Service{configured: p, backend: backend, options: options, now: time.Now, dpopStore: replay, newStdioTransport: func() sdk.Transport { return &sdk.StdioTransport{} }}, nil
 }
 
 func configureAudit(options *Options, policy model.Policy) error {
@@ -605,14 +606,20 @@ func (s *Service) canReadBinding(p Principal, workload string, w model.Workload)
 // LocalPrincipal binds local grants to a kernel UID or Windows SID. Username
 // environment variables are not authority, including static Android builds.
 func LocalPrincipal() (Principal, error) {
-	if runtime.GOOS != "windows" {
-		uid := os.Getuid()
+	return localPrincipalWith(runtime.GOOS, os.Getuid, user.Current)
+}
+
+// localPrincipalWith retains the native identity sources at the production
+// boundary while permitting deterministic qualification of refusal paths.
+func localPrincipalWith(goos string, uidForProcess func() int, currentUser func() (*user.User, error)) (Principal, error) {
+	if goos != "windows" {
+		uid := uidForProcess()
 		if uid < 0 {
 			return Principal{}, fault.New(fault.Trust, "local mcp identity")
 		}
 		return Principal{Subject: "local:uid:" + strconv.Itoa(uid)}, nil
 	}
-	u, err := user.Current()
+	u, err := currentUser()
 	if err != nil || !validSID(u.Uid) {
 		return Principal{}, fault.New(fault.Trust, "local mcp identity")
 	}
@@ -645,7 +652,7 @@ func decimalSIDPart(part string) bool {
 
 // RunStdio uses the actual OS identity, not a caller-supplied identity label.
 func (s *Service) RunStdio(ctx context.Context) error {
-	return s.runStdioWith(ctx, LocalPrincipal, &sdk.StdioTransport{})
+	return s.runStdioWith(ctx, LocalPrincipal, s.newStdioTransport())
 }
 
 // runStdioWith keeps the OS-identity decision before transport connection. Its

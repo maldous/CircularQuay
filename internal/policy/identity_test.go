@@ -147,6 +147,14 @@ func TestNamedIdentityTrustStoreDeclarationIsPairedAndPinned(t *testing.T) {
 	}
 }
 
+func TestIdentityAuthorityTailRejectsUnpairedTrustStoreDeclaration(t *testing.T) {
+	authority := namedIdentityPolicy().MCP.Authorities["workforce"]
+	authority.TrustStoreFile = "/synthetic/identity-roots.pem"
+	if err := validateIdentityAuthorityTail(authority); err == nil || err.Error() != "invalid_policy: identity_trust_store" {
+		t.Fatalf("unpaired trust-store declaration error = %v", err)
+	}
+}
+
 func TestIdentityTrustStoreSchemaCanonicalWindowsPaths(t *testing.T) {
 	for path, wantValid := range map[string]bool{
 		`C:\ProgramData\CircularQuay\identity-roots.pem`:    true,

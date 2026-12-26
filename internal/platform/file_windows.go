@@ -71,7 +71,12 @@ func grantDirectory(path string) error {
 }
 
 func grant(path, sid, inheritance string) error {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	return grantWith(path, sid, inheritance, windows.GetCurrentProcessToken().GetTokenUser,
+		func(sd *windows.SECURITY_DESCRIPTOR) (*windows.ACL, bool, error) { return sd.DACL() })
+}
+
+func grantWith(path, sid, inheritance string, tokenUser func() (*windows.Tokenuser, error), descriptorDACL func(*windows.SECURITY_DESCRIPTOR) (*windows.ACL, bool, error)) error {
+	user, err := tokenUser()
 	if err != nil {
 		return err
 	}
@@ -84,7 +89,7 @@ func grant(path, sid, inheritance string) error {
 	if err != nil {
 		return err
 	}
-	dacl, _, err := sd.DACL()
+	dacl, _, err := descriptorDACL(sd)
 	if err != nil {
 		return err
 	}
@@ -102,13 +107,17 @@ const (
 // TrustedInstaller is deliberately an exact SID: it is the Windows component
 // servicing principal, not a general NT SERVICE allowance.
 func checkNativeSecurity(path string, secret bool) bool {
+	return checkNativeSecurityWith(path, secret, windows.GetCurrentProcessToken().GetTokenUser)
+}
+
+func checkNativeSecurityWith(path string, secret bool, tokenUser func() (*windows.Tokenuser, error)) bool {
 	// Name-based security descriptor queries do not establish that the lexical
 	// path reaches the reviewed object. Reject reparse components first while
 	// retaining case and short-name aliases accepted by resolvedPathIsOriginal.
 	if !resolvedPathIsOriginal(path) {
 		return false
 	}
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	user, err := tokenUser()
 	if err != nil {
 		return false
 	}

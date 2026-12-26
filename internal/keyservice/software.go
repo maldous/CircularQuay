@@ -104,6 +104,10 @@ func (s *SoftwareKMS) Unwrap(ctx context.Context, request UnwrapRequest) (Unwrap
 }
 
 func (s *SoftwareKMS) unwrapWithDecrypt(ctx context.Context, request UnwrapRequest, decrypt func(*jose.JSONWebEncryption, any) ([]byte, error)) (UnwrapResult, error) {
+	return s.unwrapWithDecryptAndParse(ctx, request, decrypt, parseSoftwareJWE)
+}
+
+func (s *SoftwareKMS) unwrapWithDecryptAndParse(ctx context.Context, request UnwrapRequest, decrypt func(*jose.JSONWebEncryption, any) ([]byte, error), parse func([]byte) (*jose.JSONWebEncryption, error)) (UnwrapResult, error) {
 	if err := validateSoftwareUnwrapRequest(ctx, request); err != nil {
 		return UnwrapResult{}, err
 	}
@@ -115,7 +119,7 @@ func (s *SoftwareKMS) unwrapWithDecrypt(ctx context.Context, request UnwrapReque
 		return UnwrapResult{}, err
 	}
 	defer clearBytes(key)
-	envelope, err := jose.ParseEncryptedJSON(string(request.Ciphertext), []jose.KeyAlgorithm{jose.A256KW}, []jose.ContentEncryption{jose.A256GCM})
+	envelope, err := parse(request.Ciphertext)
 	if err != nil {
 		return UnwrapResult{}, fault.New(fault.Trust, "software_jwe")
 	}
@@ -129,6 +133,10 @@ func (s *SoftwareKMS) unwrapWithDecrypt(ctx context.Context, request UnwrapReque
 		return UnwrapResult{}, err
 	}
 	return softwareUnwrappedValue(plaintext, request.Association, request.Context)
+}
+
+func parseSoftwareJWE(ciphertext []byte) (*jose.JSONWebEncryption, error) {
+	return jose.ParseEncryptedJSON(string(ciphertext), []jose.KeyAlgorithm{jose.A256KW}, []jose.ContentEncryption{jose.A256GCM})
 }
 
 // softwareUnwrappedValue owns the plaintext release boundary independently of

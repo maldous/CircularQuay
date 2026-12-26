@@ -81,7 +81,13 @@ func (output *limitedOutput) Write(data []byte) (int, error) {
 }
 
 func (s *store) environment(authenticatedFetch, verifySignature bool) ([]string, error) {
-	environment, err := nativeGitEnvironment()
+	return s.environmentWithNative(authenticatedFetch, verifySignature, nativeGitEnvironment)
+}
+
+// environmentWithNative retains the production native environment lookup while
+// allowing its refusal path to be qualified without changing process state.
+func (s *store) environmentWithNative(authenticatedFetch, verifySignature bool, native func() ([]string, error)) ([]string, error) {
+	environment, err := native()
 	if err != nil {
 		return nil, err
 	}

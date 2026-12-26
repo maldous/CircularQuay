@@ -101,11 +101,17 @@ func (s *store) releaseDestination(ctx context.Context, commit string, tree map[
 // releaseDestinationWithLookup preserves both private-parent checks before the
 // fixed commit-path metadata read. The lookup is private and scoped to this call.
 func (s *store) releaseDestinationWithLookup(ctx context.Context, commit string, tree map[string]string, lookup func(string) (os.FileInfo, error)) (string, string, bool, error) {
+	return s.releaseDestinationWithOperations(ctx, commit, tree, platform.EnsurePrivateDirectory, protectedDirectory, lookup)
+}
+
+// releaseDestinationWithOperations preserves both release-directory guards at
+// runtime while allowing their individual refusal paths to be qualified.
+func (s *store) releaseDestinationWithOperations(ctx context.Context, commit string, tree map[string]string, ensure func(string) error, protect func(string) error, lookup func(string) (os.FileInfo, error)) (string, string, bool, error) {
 	releases := filepath.Join(s.repo.Directory, "releases")
-	if err := platform.EnsurePrivateDirectory(releases); err != nil {
+	if err := ensure(releases); err != nil {
 		return "", "", false, failure(fault.Trust, "releases_directory")
 	}
-	if err := protectedDirectory(releases); err != nil {
+	if err := protect(releases); err != nil {
 		return "", "", false, err
 	}
 	destination := filepath.Join(releases, commit)

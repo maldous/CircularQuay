@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -414,6 +415,59 @@ func TestLocalPrincipalUsesKernelIdentity(t *testing.T) {
 		t.Fatal("principal is not kernel UID")
 	}
 	assertSIDCases(t)
+}
+
+func TestLocalPrincipalQualificationSeamsPreserveRefusals(t *testing.T) {
+	t.Run("invalid unix uid", func(t *testing.T) {
+		_, err := localPrincipalWith("linux", func() int { return -1 }, func() (*user.User, error) { t.Fatal("unix path read Windows identity"); return nil, nil })
+		if !fault.Is(err, fault.Trust) {
+			t.Fatalf("invalid uid did not retain trust refusal: %v", err)
+		}
+	})
+	t.Run("invalid windows sid", func(t *testing.T) {
+		_, err := localPrincipalWith("windows", func() int { t.Fatal("Windows path read Unix identity"); return 0 }, func() (*user.User, error) { return &user.User{Uid: "not-a-sid"}, nil })
+		if !fault.Is(err, fault.Trust) {
+			t.Fatalf("invalid SID did not retain trust refusal: %v", err)
+		}
+	})
+}
+
+func TestLocalPrincipalUsesVerifiedWindowsSID(t *testing.T) {
+	const sid = "S-1-5-21-123-456-789-1001"
+	noUnix := func() int { t.Fatal("Windows path read Unix identity"); return -1 }
+	principal, err := localPrincipalWith("windows", noUnix, func() (*user.User, error) {
+		return &user.User{Uid: sid}, nil
+	})
+	if err != nil || principal.Subject != "local:sid:"+sid || principal.Client != "" || principal.HTTP {
+		t.Fatal("Windows local identity did not preserve the verified SID")
+	}
+	principal, err = localPrincipalWith("windows", noUnix, func() (*user.User, error) {
+		return nil, errors.New("synthetic identity lookup failure")
+	})
+	if !fault.Is(err, fault.Trust) || principal.Subject != "" {
+		t.Fatal("failed identity lookup must not produce a principal")
+	}
+}
+
+func TestRunStdioCreatesTransportPerCall(t *testing.T) {
+	service := makeService(t, testPolicy(t), &fakeBackend{}, Options{})
+	first, ok := service.newStdioTransport().(*sdk.StdioTransport)
+	second, okSecond := service.newStdioTransport().(*sdk.StdioTransport)
+	if !ok || !okSecond || first == nil || second == nil || first == second {
+		t.Fatal("expected independent native stdio transports")
+	}
+	var transports []*localTransportRefusal
+	service.newStdioTransport = func() sdk.Transport {
+		tr := &localTransportRefusal{err: errors.New("synthetic transport refusal")}
+		transports = append(transports, tr)
+		return tr
+	}
+	for i := range 2 {
+		err := service.RunStdio(context.Background())
+		if len(transports) != i+1 || err != transports[i].err || transports[i].calls != 1 {
+			t.Fatal("each stdio invocation must connect its own transport exactly once")
+		}
+	}
 }
 
 func untrustedLocalPrincipal(p Principal) bool {

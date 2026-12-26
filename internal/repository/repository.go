@@ -107,7 +107,15 @@ func (s *store) fetch(ctx context.Context, operations fetchOperations) (string, 
 }
 
 func assertRepositoryQuota(directory string) error {
-	err := quota.Check(quota.Native(), directory, repositoryQuotaLimits())
+	return assertRepositoryQuotaWith(directory, func(directory string, limits quota.Limits) error {
+		return quota.Check(quota.Native(), directory, limits)
+	})
+}
+
+// assertRepositoryQuotaWith keeps the native quota provider at the production
+// boundary while allowing deterministic qualification of its mapped outcomes.
+func assertRepositoryQuotaWith(directory string, check func(string, quota.Limits) error) error {
+	err := check(directory, repositoryQuotaLimits())
 	if errors.Is(err, quota.ErrInsufficient) {
 		return failure(fault.Unavailable, "disk_quota")
 	}
@@ -131,11 +139,17 @@ func mapQuotaError(err error) error {
 }
 
 func prepareFetchTemporary(s *store) (func(), error) {
+	return prepareFetchTemporaryWith(s, platform.EnsurePrivateDirectory, protectedDirectory)
+}
+
+// prepareFetchTemporaryWith keeps both independent directory guards in the
+// production path while permitting each refusal to be qualified in isolation.
+func prepareFetchTemporaryWith(s *store, ensure func(string) error, protect func(string) error) (func(), error) {
 	directory := filepath.Join(s.repo.Directory, ".fetch-tmp")
-	if err := platform.EnsurePrivateDirectory(directory); err != nil {
+	if err := ensure(directory); err != nil {
 		return nil, failure(fault.Trust, "temporary_directory")
 	}
-	if err := protectedDirectory(directory); err != nil {
+	if err := protect(directory); err != nil {
 		return nil, err
 	}
 	s.temporary = directory

@@ -224,11 +224,15 @@ func (b backend) Read(ctx context.Context, id, key string) (model.Value, error) 
 	if err != nil {
 		return model.Value{}, err
 	}
-	readPolicy, workload, err := selectedReadPolicy(p, id, key)
+	return b.readWithPolicy(ctx, p, id, key)
+}
+
+func (b backend) readWithPolicy(ctx context.Context, config model.Policy, id, key string) (model.Value, error) {
+	readPolicy, workload, err := selectedReadPolicy(config, id, key)
 	if err != nil {
 		return model.Value{}, err
 	}
-	scope, err := actionScopeFingerprint(readPolicy, workload)
+	scope, err := actionScope(readPolicy, workload)
 	if err != nil {
 		return model.Value{}, err
 	}
@@ -248,11 +252,15 @@ func (b backend) Run(ctx context.Context, id string) (cqmcp.RunResult, error) {
 	if err != nil {
 		return cqmcp.RunResult{}, err
 	}
-	scope, err := actionScopeFingerprint(p, workload)
+	return b.runWithPolicy(ctx, p, workload, id)
+}
+
+func (b backend) runWithPolicy(ctx context.Context, config model.Policy, workload model.Workload, id string) (cqmcp.RunResult, error) {
+	scope, err := actionScope(config, workload)
 	if err != nil {
 		return cqmcp.RunResult{}, err
 	}
-	engine, unlock, err := b.repositoryEngine(ctx, p, workload, id)
+	engine, unlock, err := b.repositoryEngine(ctx, config, workload, id)
 	if err != nil {
 		return cqmcp.RunResult{}, err
 	}
@@ -314,15 +322,23 @@ func (b backend) reauthorizeRead(ctx context.Context, id, key string, before [sh
 	if err != nil {
 		return err
 	}
-	readPolicy, workload, err := selectedReadPolicy(p, id, key)
+	return reauthorizeReadScope(p, id, key, before)
+}
+
+func reauthorizeReadScope(config model.Policy, id, key string, before [sha256.Size]byte) error {
+	readPolicy, workload, err := selectedReadPolicy(config, id, key)
 	if err != nil {
 		return err
 	}
-	after, err := actionScopeFingerprint(readPolicy, workload)
+	after, err := actionScope(readPolicy, workload)
 	if err != nil || before != after {
 		return fault.New(fault.Denied, "MCP read policy changed")
 	}
 	return nil
+}
+
+func actionScope(config model.Policy, workload model.Workload) ([sha256.Size]byte, error) {
+	return actionScopeFingerprint(config, workload)
 }
 
 func selectedReadPolicy(config model.Policy, id, key string) (model.Policy, model.Workload, error) {

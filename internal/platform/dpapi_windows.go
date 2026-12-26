@@ -65,6 +65,10 @@ func protectDPAPIWith(data []byte, protect func(*windows.DataBlob, *windows.Data
 }
 
 func publishDPAPIProjection(path string, protected []byte, sid string, grant func(string, string) error) error {
+	return publishDPAPIProjectionWithStage(path, protected, sid, grant, stageProtectedFile)
+}
+
+func publishDPAPIProjectionWithStage(path string, protected []byte, sid string, grant func(string, string) error, stage func(string, []byte) (string, error)) error {
 	if !filepath.IsAbs(path) || len(protected) > MaxDocumentSize {
 		return fault.New(fault.Invalid, "protected destination")
 	}
@@ -72,7 +76,7 @@ func publishDPAPIProjection(path string, protected []byte, sid string, grant fun
 	if err := protectedDestination(dir, path); err != nil {
 		return err
 	}
-	name, err := stageProtectedFile(dir, protected)
+	name, err := stage(dir, protected)
 	if err != nil {
 		return err
 	}

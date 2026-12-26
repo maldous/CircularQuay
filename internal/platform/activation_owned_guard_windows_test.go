@@ -35,8 +35,9 @@ func TestOwnedWindowsActivationRejectsInvalidServiceHandle(t *testing.T) {
 func TestOwnedWindowsActivationCancellationNeverRequiresServiceHandle(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	assertOwnedNativeWindowsFault(t, stopService(ctx, nil), fault.Apply, "activation canceled")
+	var absent *mgr.Service
+	assertOwnedNativeWindowsFault(t, stopService(ctx, absent), fault.Apply, "activation canceled")
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
-	assertOwnedNativeWindowsFault(t, waitForStopped(ctx, ticker, nil), fault.Apply, "service stop timeout")
+	assertOwnedNativeWindowsFault(t, waitForStopped(ctx, ticker, absent), fault.Apply, "service stop timeout")
 }
