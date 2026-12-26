@@ -361,7 +361,7 @@ SDK_STEPS = ('Exercise the official MCP TypeScript client against synthetic cq',
 
 def sdk_steps_ready(job):
     ready = []
-    for number, name in enumerate(SDK_STEPS, 15):
+    for number, name in enumerate(SDK_STEPS, 16):
         rows = [step for step in job.get('steps', []) if step.get('name') == name]
         require(len(rows) <= 1)
         if not rows:

@@ -365,7 +365,7 @@ class Contracts(unittest.TestCase):
         observed = run('sdk.yml'); observed.update(status='in_progress', conclusion=None)
         job = {'id': 5, 'name': 'TypeScript SDK (Node 24.22.2, ubuntu-24.04)', 'run_id': 70,
                'run_attempt': 1, 'status': 'in_progress', 'steps': [
-                   {'name': name, 'number': 15+i, 'conclusion': None} for i, name in enumerate(P.SDK_STEPS)]}
+                   {'name': name, 'number': 16+i, 'conclusion': None} for i, name in enumerate(P.SDK_STEPS)]}
         artifact = {'id': 77, 'name': 'go-mcp-coverage-'+COMMIT, 'expired': False, 'workflow_run': {'id': 70}}
         api.json.side_effect = lambda path: (observed if path.endswith('/runs/70') else
             ({'total_count': 1, 'jobs': [job]} if '/jobs?' in path else {'total_count': 1, 'artifacts': [artifact]}))
@@ -373,6 +373,9 @@ class Contracts(unittest.TestCase):
             for step in job['steps']: step['conclusion'] = 'success'
         actual, _ = P.sdk_ready(api, observed, SOURCE, sleep=complete)
         self.assertEqual(actual['id'], 5); self.assertEqual(observed['status'], 'in_progress')
+        job['steps'][0]['number'] = 15
+        with self.assertRaises(ValueError): P.sdk_ready(api, observed, SOURCE, sleep=lambda _: self.fail())
+        job['steps'][0]['number'] = 16
         job['steps'][0]['conclusion'] = 'failure'
         with self.assertRaises(ValueError): P.sdk_ready(api, observed, SOURCE, sleep=lambda _: self.fail())
         job['steps'] = []; job['status'] = 'completed'
@@ -572,7 +575,7 @@ class CompleteQualificationContracts(unittest.TestCase):
                  'production_qualified': False, 'source_before_after_equal': True, 'preflight_sha256': '8'*64}
         names = ['Exercise the official MCP TypeScript client against synthetic cq', 'Retain SDK-specific official Go MCP coverage']
         job = {'name': 'TypeScript SDK (Node 24.22.2, ubuntu-24.04)', 'id': 5, 'run_id': 70, 'run_attempt': 1,
-               'steps': [{'name': name, 'number': 15+i, 'conclusion': 'success'} for i, name in enumerate(names)]}
+               'steps': [{'name': name, 'number': 16+i, 'conclusion': 'success'} for i, name in enumerate(names)]}
         api = mock.Mock()
         def configure():
             data = archive({'coverage.out': content, 'sdk-metadata.json': P.PC.encoded(value)})
