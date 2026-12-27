@@ -123,6 +123,19 @@ test('file import boundaries, image choices, settings, identity and telemetry ne
   x.route('telemetry'); x.node('[name=collector]').value = 'https://collector.example.invalid'; x.submit('#telemetry-settings'); x.action('simulation'); await x.advance(3000); assert.equal(x.observed.state.events.length, 1); x.document.hidden = true; await x.advance(3000); assert.equal(x.observed.state.events.length, 1); x.document.hidden = false; x.action('simulation'); x.action('reset-signals'); assert.equal(x.timers.size, 0);
 });
 
+test('mock identity connection replaces or cancels pending local results without a provider request', async t => {
+  const x = fixture(t); x.route('identity');
+  const result = x.node('#identity-result');
+  result.value = 'error'; x.action('connect-identity');
+  result.value = 'demo'; x.action('connect-identity');
+  await x.advance(500);
+  assert.equal(x.observed.state.identity, 'demo');
+  x.action('connect-identity'); assert.equal(x.observed.state.identity, 'connecting');
+  x.action('disconnect-identity'); await x.advance(500);
+  assert.equal(x.observed.state.identity, 'not configured');
+  assert.equal(x.sources.length, 1);
+});
+
 test('metering, billing confirmation, revocation and role changes remain bounded synthetic operations', async t => {
   const x = fixture(t, 'remote'); x.route('account/usage'); x.action('retry-meter'); assert.match(x.notice(), /first/);
   const form = x.node('#meter-form'); form.querySelector('[name=profile]').value = remoteModel.collections.profiles.rows[0].id; form.querySelector('[name=type]').value = 'age retrieval'; form.querySelector('[name=result]').value = 'committed'; x.submit('#meter-form'); assert.equal(x.saved().collections.usage.rows[0].units, 1); const count = x.saved().collections.usage.rows.length; x.action('retry-meter'); assert.equal(x.saved().collections.usage.rows.length, count);

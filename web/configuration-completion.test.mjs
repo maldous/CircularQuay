@@ -40,6 +40,46 @@ test('editor controls preserve invalid numbers across move/remove/undo and block
   await x.action('export'); assert.equal(x.exports[0].filename, 'cq-local-configuration.json'); await x.action('coverage'); assert.equal(x.exports[1].value.runtimeQualification, false);
 });
 
+test('reachable optional configuration actions retain a local proposal through add, reorder, import and export', async t => {
+  const schema = { type: 'object', properties: {
+    sources: { type: 'object', additionalProperties: { type: 'object', properties: {
+      type: { enum: ['json'] }, enabled: { type: 'boolean' }, values: { type: 'array', items: { type: 'number' } }, labels: { type: 'object', additionalProperties: { type: 'string' } },
+    } } },
+    repository: { type: 'object', properties: { enabled: { type: 'boolean' } } },
+  } };
+  const policy = { sources: { own: { type: 'json', values: [1], labels: {} } } };
+  const x = await editor(t, policy, schema);
+
+  await x.action('section', { section: 'repository' });
+  assert.match(x.root.textContent, /Absent.*unchanged/i);
+  await x.action('add-root', { section: 'repository' });
+  assert.deepEqual(x.proposal().repository, {});
+  await x.action('section', { section: 'sources' });
+  x.input('[data-add-select="/sources/own"]', 'enabled');
+  x.input('[data-pointer="/sources/own/enabled"][data-type]', 'true');
+  await x.action('append', { pointer: '/sources/own/values' });
+  await x.action('move-up', { pointer: '/sources/own/values/1' });
+  assert.deepEqual(x.proposal().sources.own.values, [0, 1]);
+  await x.action('map-add', { pointer: '/sources/own/labels' });
+  let form = x.root.querySelector('#cfg-dialog-form');
+  form.querySelector('[name="key"]').value = 'primary';
+  await form.onsubmit({ target: form, preventDefault() {} });
+  assert.equal(x.proposal().sources.own.labels.primary, '');
+  await x.action('validate');
+  await x.action('save');
+  assert.equal(x.saves(), 1);
+  await x.action('export');
+  assert.deepEqual(x.exports.at(-1).value, x.proposal());
+
+  await x.action('import');
+  await x.action('close');
+  await x.action('import');
+  form = x.root.querySelector('#cfg-dialog-form');
+  form.querySelector('textarea').value = JSON.stringify({ sources: { imported: { type: 'json' } } });
+  await form.onsubmit({ target: form, preventDefault() {} });
+  assert.deepEqual(x.state.nativeEditor.document, { sources: { imported: { type: 'json' } } });
+});
+
 test('editor import validates roots/duplicates, refuses dirty replacement, and catches rejected file reads without revealing text', async t => {
   const x = await editor(t); const original = structuredClone(x.state.policy); await x.action('import'); let form = x.root.querySelector('#cfg-dialog-form');
   for (const text of ['null', '[]', '{"version":1,"version":2}', '{']) { form.querySelector('textarea').value = text; await form.onsubmit({ target: form, preventDefault() {} }); assert.ok(x.root.querySelector('#cfg-dialog-error').textContent); assert.deepEqual(x.state.policy, original); }

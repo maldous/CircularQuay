@@ -61,3 +61,35 @@ test('protects anchors and header controls from gesture navigation', () => {
   gestures.onTouchEnd({ changedTouches: [point(100, 150)] });
   assert.deepEqual(paths, []);
 });
+
+test('refuses shortcut, non-top and cancelled gestures without retaining a pending navigation', () => {
+  const clearCalls = [];
+  const { paths, gestures } = controller({ atTop: () => false, clearTimer: value => clearCalls.push(value) });
+  gestures.onTouchStart({ target: plainTarget, touches: [point(100, 240)] });
+  gestures.onTouchEnd({ changedTouches: [point(100, 150)] });
+  gestures.onTouchStart({ target: plainTarget, touches: [point(100, 240)] });
+  gestures.onTouchCancel();
+  gestures.onTouchEnd({ changedTouches: [point(100, 150)] });
+  gestures.onWheel({ target: plainTarget, deltaX: 0, deltaY: -90, ctrlKey: true });
+  gestures.onWheel({ target: plainTarget, deltaX: 0, deltaY: -90, ctrlKey: false });
+  assert.deepEqual(paths, []);
+  assert.equal(clearCalls.length, 2);
+});
+
+test('opens Explore only after accumulated wheel intent and resets stale accumulation', () => {
+  let reset;
+  const cleared = [];
+  const { paths, gestures } = controller({
+    schedule: callback => { reset = callback; return 'owned-timer'; },
+    clearTimer: value => cleared.push(value),
+  });
+  gestures.onWheel({ target: plainTarget, deltaX: 0, deltaY: -40, ctrlKey: false });
+  assert.deepEqual(paths, []);
+  assert.equal(typeof reset, 'function');
+  reset();
+  gestures.onWheel({ target: plainTarget, deltaX: 0, deltaY: -40, ctrlKey: false });
+  assert.deepEqual(paths, []);
+  gestures.onWheel({ target: plainTarget, deltaX: 0, deltaY: -40, ctrlKey: false });
+  assert.deepEqual(paths, ['/explore']);
+  assert.ok(cleared.includes('owned-timer'));
+});
