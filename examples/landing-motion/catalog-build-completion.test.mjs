@@ -248,6 +248,7 @@ test('build entry compares actual owned files, not lexical argv', async t => {
   assert.equal(await isBuildEntry(pathToFileURL(imported), entry), false);
   assert.equal(await isBuildEntry(pathToFileURL(entry), ''), false);
   assert.equal(await isBuildEntry(pathToFileURL(entry), path.join(root, 'absent.mjs')), false);
+  await assert.rejects(isBuildEntry(pathToFileURL(entry), 'bad\0path'), { code: 'ERR_INVALID_ARG_VALUE' });
 });
 
 test('build entry follows an owned directory symlink in either identity', async t => {

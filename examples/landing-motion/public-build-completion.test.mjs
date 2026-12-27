@@ -12,6 +12,7 @@ test('fixed-count public export retains route/file identity and check mode never
   assert.match(await buildPublic(g, { ...options, check: true }), /Verified 902 routes/); await writeFile(path.join(g.root, '.public-dist/owned.js'), 'stale'); await assert.rejects(buildPublic(g, { ...options, check: true }), /Exported bytes differ/); assert.equal(await readFile(path.join(g.root, '.public-dist/owned.js'), 'utf8'), 'stale');
   await buildPublic(g, options); await writeFile(manifestPath, 'stale'); await assert.rejects(buildPublic(g, { ...options, check: true }), /Upload manifest is stale/); await buildPublic(g, options); await writeFile(path.join(g.root, '.local/worker-routes.mjs'), 'stale'); await assert.rejects(buildPublic(g, { ...options, check: true }), /Worker route module is stale/);
   assert.equal(await isPublicBuildEntry(new URL('./build-public.mjs', import.meta.url)), true); assert.equal(await isPublicBuildEntry(''), false); assert.equal(await isPublicBuildEntry(path.join(g.root, 'missing')), false);
+  await assert.rejects(isPublicBuildEntry('bad\0path'), { code: 'ERR_INVALID_ARG_VALUE' });
 });
 test('public export refuses count and source escape before erasing existing owned output', async t => {
   const g = await graph(t); await mkdir(path.join(g.root, '.public-dist')); await writeFile(path.join(g.root, '.public-dist/keep'), 'KEEP'); const smaller = { ...g, assets: new Map([['/', 'owned.js']]) }; await assert.rejects(buildPublic(smaller), /Expected 902/);
