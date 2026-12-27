@@ -200,6 +200,15 @@ class BuildExploreOwnedContracts(unittest.TestCase):
         self.assertEqual(digest + ".svg", EXPLORE.asset_name("assets/ICON.SVG", b"owned"))
         self.assertEqual(digest + ".bin", EXPLORE.asset_name("assets/file.unsupportedlong", b"owned"))
 
+    def test_defensive_normalized_prefix_and_missing_image_alt_are_explicit(self) -> None:
+        # posixpath normally removes this prefix. Keep the remaining defensive
+        # normalization observable if that platform helper ever preserves it.
+        with mock.patch.object(EXPLORE.posixpath, "normpath", return_value="./docs/guide.md"):
+            self.assertEqual("docs/guide.md", EXPLORE.resolve_path("README.md", "guide.md"))
+        sanitizer = EXPLORE.RenderedHtmlSanitizer()
+        sanitizer.feed('<img src="/explore-content/assets/owned.svg">')
+        self.assertEqual('<img src="/explore-content/assets/owned.svg">', "".join(sanitizer.out))
+
     def test_safe_html_removes_executable_content_and_rewrites_owned_assets(self) -> None:
         external = []
         asset = mock.Mock(return_value="/explore-content/assets/owned.svg")
@@ -413,6 +422,26 @@ class BuildExploreFullSnapshotContracts(unittest.TestCase):
                 else:
                     path.write_bytes(original)
         EXPLORE.build(check=True)
+
+    def test_empty_resolved_link_does_not_create_a_repository_fallback(self) -> None:
+        self.rich_snapshot()
+        original_resolve = EXPLORE.resolve_path
+        observed = []
+
+        def empty_missing_link(base: str, target: str) -> str:
+            if base == "README.md" and target == "missing.md":
+                observed.append(target)
+                return ""
+            return original_resolve(base, target)
+
+        with mock.patch.object(EXPLORE, "resolve_path", side_effect=empty_missing_link):
+            EXPLORE.build()
+        self.assertIn("missing.md", observed)
+        html = "".join(part["html"] for part in self.module("readme.js")["parts"])
+        self.assertNotIn("/blob/synthetic-context/missing.md#missing", html)
+        self.assertIn("/tree/synthetic-context/unknown", html)
+        provenance = json.loads((self.content / "manifest.json").read_bytes())
+        self.assertFalse(any(item["target"] == "missing.md#missing" for item in provenance["unresolvedRelativeLinks"]))
 
     def test_rebuild_removes_only_stale_owned_js_and_assets_and_preserves_other_files(self) -> None:
         self.rich_snapshot()
