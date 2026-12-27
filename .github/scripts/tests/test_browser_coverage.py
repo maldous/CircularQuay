@@ -7,12 +7,13 @@ import io
 import os
 import runpy
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import stat
 import tempfile
 import unittest
 from unittest import mock
 import zipfile
+from types import SimpleNamespace
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'browser_coverage.py'
 SPEC = importlib.util.spec_from_file_location('browser_counter_contract', SCRIPT)
@@ -135,6 +136,7 @@ class GrammarContracts(unittest.TestCase):
     def test_path_normalization_is_bounded_repo_relative_not_absolute_or_drive_alias(self):
         self.assertEqual(P.relative_lcov_path('web/../sdk/test/verify.mjs'), 'sdk/test/verify.mjs')
         self.assertEqual(P.relative_lcov_path('web\\owned.js'), 'web/owned.js')
+        self.assertEqual(P.relative_lcov_path('./web/owned.js'), 'web/owned.js')
         for value in ('/outside', 'C:/outside', '../outside', 'web//owned', '', 'web/\0'):
             with self.assertRaises(P.InvalidEvidence): P.relative_lcov_path(value)
 
@@ -187,6 +189,14 @@ class GrammarContracts(unittest.TestCase):
 
 
 class CounterMathContracts(unittest.TestCase):
+    def test_nonblock_native_function_does_not_create_a_branch_counter(self):
+        source = FILES['web/owned.js']
+        lines, branches = {}, {}
+        function = {'ranges': [[5, 10, 1]], 'block': False}
+        self.assertEqual(P.native_function_report(function, source, lines, branches), (2, 1))
+        self.assertEqual(lines, {2: 1})
+        self.assertEqual(branches, {})
+
     def test_exact_offset_max_union_keeps_original_zero_and_all_platform_only_coordinates(self):
         a = P.validated_counters(counter(0), FILES)
         b = P.validated_counters(counter(1), FILES)
@@ -232,6 +242,11 @@ class CounterMathContracts(unittest.TestCase):
             self.assertIsNone(P.source_path((root.parent / 'outside.js').as_uri(), root, files))
             self.assertIsNone(P.source_path('node:internal/private', root, files))
 
+    def test_windows_file_url_normalization_is_covered_by_the_native_windows_counter_job(self):
+        with mock.patch.object(P, 'os', SimpleNamespace(name='nt')), mock.patch.object(P, 'Path', PureWindowsPath):
+            self.assertEqual(P.source_path('file:///C:/owned/web/owned.js', PureWindowsPath('C:/owned'), FILES),
+                             'web/owned.js')
+
     def test_raw_input_filters_nonfirstparty_urls_and_removes_all_runtime_names_and_source_maps(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name).resolve(); raw = root / 'raw'; raw.mkdir()
@@ -255,6 +270,15 @@ class CounterMathContracts(unittest.TestCase):
             with self.assertRaises(P.InvalidEvidence): P.raw_counters(root, root, FILES)
             (root / 'not-coverage.json').write_text('{}')
             with self.assertRaises(P.InvalidEvidence): P.raw_counters(root, root, FILES)
+
+    def test_raw_counter_ignores_nonfirstparty_report_before_retaining_firstparty_report(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            for index in range(2):
+                (root / f'coverage-1-170000000000{index}-0.json').write_bytes(b'owned')
+            with mock.patch.object(P, 'read_native_report', side_effect=[[], [report_script(1)]]):
+                result = P.raw_counters(root, root, FILES)
+            self.assertEqual(result['scripts'][0]['path'], 'web/owned.js')
 
 
 class PinnedNodeProjectionContracts(unittest.TestCase):
@@ -431,6 +455,31 @@ class ProducerAndOwnedIOContracts(unittest.TestCase):
             with self.assertRaises(P.InvalidEvidence): P.private_read(root, 10)
             self.assertEqual(path.read_bytes(), b'owned')
 
+    def test_posix_owned_read_and_group_stop_paths_are_covered_by_the_windows_counter_job(self):
+        data = b'owned'
+        info = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_nlink=1, st_size=len(data),
+                               st_dev=1, st_ino=2, st_mtime_ns=3, st_ctime_ns=4)
+        path = mock.Mock()
+        path.lstat.return_value = info
+        path.is_symlink.return_value = False
+        os_view = SimpleNamespace(O_RDONLY=0, O_BINARY=0, O_NOFOLLOW=0,
+                                  open=mock.Mock(return_value=9),
+                                  fstat=mock.Mock(return_value=info),
+                                  read=mock.Mock(side_effect=[data, b'']), close=mock.Mock())
+        with mock.patch.object(P, 'Path', side_effect=lambda value: value), \
+             mock.patch.object(P, 'os', os_view), mock.patch.object(P.sys, 'platform', 'linux'):
+            self.assertEqual(P.private_read(path, 5), data)
+        process = mock.Mock(pid=17)
+        posix_os = SimpleNamespace(name='posix', killpg=mock.Mock())
+        signal_view = SimpleNamespace(SIGKILL=9)
+        with mock.patch.object(P, 'os', posix_os), mock.patch.object(P, 'signal', signal_view):
+            P.stop_probe(process)
+        posix_os.killpg.assert_called_once_with(17, 9)
+        process.wait.assert_called_once_with(timeout=3)
+        missing_group = SimpleNamespace(name='posix', killpg=mock.Mock(side_effect=ProcessLookupError))
+        with mock.patch.object(P, 'os', missing_group), mock.patch.object(P, 'signal', signal_view):
+            P.stop_probe(mock.Mock(pid=19))
+
     def test_windows_owned_read_preserves_same_file_and_same_view_stability(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name).resolve() / 'owned'
@@ -576,6 +625,23 @@ class CompleteBoundaryContracts(unittest.TestCase):
         self.assertLessEqual(sum(map(len, state['parts'])), 4)
         self.assertEqual(state['bytes'], 5)
 
+    def test_capture_stream_does_not_read_after_a_previously_observed_overflow(self):
+        stream = mock.Mock()
+        state = {'bytes': 5, 'parts': [], 'eof': False, 'error': False}
+        P.capture_stream(stream, 4, state, P.threading.Event())
+        stream.read.assert_not_called()
+
+    def test_finish_probe_skips_unstarted_threads(self):
+        thread = mock.Mock()
+        thread.ident = None
+        thread.is_alive.return_value = False
+        stream = mock.Mock()
+        with mock.patch.object(P, 'stop_probe') as stop:
+            P.finish_probe(mock.Mock(), [thread], [stream])
+        stop.assert_called_once()
+        thread.join.assert_not_called()
+        stream.close.assert_called_once()
+
 
     def test_inventory_holds_exact_git_blob_bytes_and_utf16_source_offsets(self):
         data = 'x😀\ny\n'.encode()
@@ -594,6 +660,13 @@ class CompleteBoundaryContracts(unittest.TestCase):
         for name in ('web/owned.test.mjs', 'examples/landing-motion/.local/worker-routes.mjs', 'owned.py'):
             self.assertFalse(P.eligible(name))
         self.assertTrue(P.eligible('sdk/typescript/test/verify-coverage.mjs'))
+
+    def test_git_probe_uses_the_fixed_owned_command_contract(self):
+        root = Path('/owned')
+        with mock.patch.object(P, 'command', return_value=b'head') as command:
+            self.assertEqual(P.git(root, 'rev-parse', 'HEAD'), b'head')
+        command.assert_called_once_with(['git', '-c', 'core.fsmonitor=false', '-C', str(root),
+                                         'rev-parse', 'HEAD'], root, P.MAX_RAW)
 
     def test_source_identity_is_clean_actual_commit_tree_and_exact_package_helper_bytes(self):
         with tempfile.TemporaryDirectory() as name:

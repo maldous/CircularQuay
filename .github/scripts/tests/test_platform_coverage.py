@@ -22,6 +22,7 @@ import unittest
 from unittest import mock
 import zipfile
 import warnings
+from types import SimpleNamespace
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "platform_coverage.py"
@@ -436,6 +437,28 @@ class OwnedFileContracts(unittest.TestCase):
         P.write_new(output, b"owned")
         with self.assertRaises(FileExistsError):
             P.write_new(output, b"replace")
+
+    def test_posix_owned_file_checks_are_exercised_on_the_native_windows_counter_job(self):
+        """The Windows-native coverage job must also retain the POSIX-only guard path."""
+        data = b"fabricated"
+        info = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_nlink=1, st_size=len(data),
+                               st_uid=77, st_dev=1, st_ino=2, st_mtime_ns=3, st_ctime_ns=4)
+        stream = mock.MagicMock()
+        stream.__enter__.return_value = stream
+        stream.fileno.return_value = 9
+        stream.read.return_value = data
+        path = mock.Mock()
+        path.absolute.return_value = path
+        path.resolve.return_value = path
+        os_view = SimpleNamespace(name="posix", O_RDONLY=0, O_NOFOLLOW=0, O_NONBLOCK=0,
+                                  O_BINARY=0, open=mock.Mock(return_value=9),
+                                  fdopen=mock.Mock(return_value=stream),
+                                  fstat=mock.Mock(return_value=info),
+                                  stat=mock.Mock(return_value=info),
+                                  geteuid=mock.Mock(return_value=77))
+        with mock.patch.object(P, "os", os_view):
+            self.assertEqual(P.safe_file(path, 10, True), data)
+        self.assertEqual(os_view.geteuid.call_count, 2)
 
     def test_metadata_comparison_classifies_refusal_without_reporting_values(self):
         original = self.put("private", b"fabricated").stat()
