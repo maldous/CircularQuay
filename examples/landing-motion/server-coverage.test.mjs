@@ -30,3 +30,16 @@ test('closed preview refuses an allowlisted directory rather than serving an ind
     assets.delete(route);
   }
 });
+
+test('closed preview reports a removed registered synthetic asset as not found', async () => {
+  const route = '/coverage-missing-file';
+  assets.set(route, 'client-help/removed-by-fixture.txt');
+  try {
+    const response = await request(route);
+    assert.equal(response.status, 404);
+    assert.equal(Buffer.concat(response.chunks).toString(), 'Not Found');
+    assert.equal(response.headers['X-Content-Type-Options'], 'nosniff');
+  } finally {
+    assets.delete(route);
+  }
+});

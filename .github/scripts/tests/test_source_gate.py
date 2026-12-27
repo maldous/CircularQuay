@@ -240,6 +240,19 @@ class Contracts(unittest.TestCase):
             with mock.patch.object(P.PC, 'git', return_value=('\0'.join(names+['other_test.go'])+'\0').encode()):
                 with self.assertRaises(ValueError): P.tagged_scope(root)
 
+    def test_tagged_scope_accepts_legacy_plusbuild_marker_with_integration_word_boundary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            names = {
+                'internal/integration/wiremock_test.go': b'// +build integration\npackage integration\n',
+                'internal/integration/wiremock_provider_test.go': b'//go:build integration\npackage integration\n',
+                'sdk/go/official_mcp_integration_test.go': b'// +build integration\npackage sdk\nfunc TestOfficialMCPClientSessionAgainstSyntheticCq() {}\n',
+            }
+            for name, value in names.items():
+                path = root / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(value)
+            with mock.patch.object(P.PC, 'git', return_value=('\0'.join(names) + '\0').encode()):
+                self.assertEqual(set(P.tagged_scope(root)), set(names))
+
     def test_api_bearer_fixed_repo_only_and_never_on_artifact_redirect(self):
         api = P.GitHub('owned-token', 10**15)
         api.opener = mock.Mock()

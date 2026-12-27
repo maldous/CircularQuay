@@ -185,6 +185,7 @@ class BuildExploreOwnedContracts(unittest.TestCase):
 
     def test_urls_assets_and_markdown_classification_do_not_fetch(self) -> None:
         self.assertEqual("docs/a b.md", EXPLORE.resolve_path("docs/nested/item.md", "../a%20b.md"))
+        self.assertEqual("docs/guide.md", EXPLORE.resolve_path("README.md", "./docs/guide.md"))
         self.assertTrue(EXPLORE.is_markdown("UPPER.MD"))
         self.assertFalse(EXPLORE.is_markdown("guide.txt"))
         for value in ("https://example.invalid/a", "HTTP://example.invalid/a", "mailto:user@example.invalid"):
@@ -209,6 +210,11 @@ class BuildExploreOwnedContracts(unittest.TestCase):
         self.assertEqual('<p>safe &amp; &#65;</p><a href="#">link</a><img src="/explore-content/assets/owned.svg" alt="owned"><a href="https://image.example.invalid/a">remote</a>only<source srcset="/explore-content/assets/owned.svg"><source><section class="explore-details">details</section>', rendered)
         self.assertEqual([mock.call("local.svg"), mock.call("local.svg")], asset.call_args_list)
         self.assertEqual([{"document": "docs/guide.md", "uri": "https://image.example.invalid/a", "alt": "remote"}, {"document": "docs/guide.md", "uri": "https://image.example.invalid/b 1x", "alt": "source image"}], external)
+
+    def test_safe_html_keeps_owned_image_source_without_inventing_alt_text(self) -> None:
+        parser = EXPLORE.SafeHtml("docs/guide.md", mock.Mock(return_value="/explore-content/assets/owned.svg"), mock.Mock())
+        parser.feed('<img src="local.svg">')
+        self.assertEqual('<img src="/explore-content/assets/owned.svg" alt="image">', "".join(parser.out))
 
     def test_safe_html_missing_local_image_is_recorded_without_a_network_effect(self) -> None:
         external = []
