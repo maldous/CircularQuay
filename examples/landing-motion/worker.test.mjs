@@ -132,3 +132,18 @@ test('Worker malformed URLs and missing private assets return fixed nonpromoting
   assert.equal((await worker.fetch(new Request('https://preview.invalid/'), missing)).status, 404);
   assert.equal((await worker.fetch(new Request('https://preview.invalid/#fragment'), missing)).status, 400);
 });
+
+test('public build check restores the caller’s route-map setting', async () => {
+  const argv = process.argv;
+  const previous = process.env.CQ_EXPORT_ROUTE_MAP;
+  try {
+    process.argv = [process.execPath, resolve(here, 'build-public.mjs'), '--check'];
+    process.env.CQ_EXPORT_ROUTE_MAP = 'caller-value';
+    await import('./build-public.mjs');
+    assert.equal(process.env.CQ_EXPORT_ROUTE_MAP, 'caller-value');
+  } finally {
+    process.argv = argv;
+    if (previous === undefined) delete process.env.CQ_EXPORT_ROUTE_MAP;
+    else process.env.CQ_EXPORT_ROUTE_MAP = previous;
+  }
+});

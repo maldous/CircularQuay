@@ -20,6 +20,19 @@ test('actual documentation reader traverses complete snapshot, recovery, groups,
   x.location.hash = '#doc=' + documentation.documents[0].id; x.event(x.window, 'hashchange'); x.location.hash = '#group=unknown'; x.event(x.window, 'hashchange'); await x.drain(); assert.equal(root.dataset.view, 'home'); assert.equal(x.sources.length, 0);
 });
 
+test('actual documentation reader normalizes a retained repository path before publishing source links', async t => {
+  const originalRepository = documentation.repository;
+  documentation.repository = '/maldous/CircularQuay/';
+  t.after(() => { documentation.repository = originalRepository; });
+  const x = browser(t, { html: markup, hash: '' });
+  await import(`./explore.js?owned-repository-path=${++sequence}`);
+  assert.equal(x.document.querySelector('#repository-link').href, 'https://github.com/maldous/CircularQuay/tree/feature%2Finitial-implementation');
+  x.location.hash = '#doc=' + documentation.documents[0].id;
+  x.event(x.window, 'hashchange');
+  await x.until(() => !x.document.querySelector('#document-status').hidden);
+  assert.match(x.document.querySelector('.document-provenance a').href, /^https:\/\/github\.com\/maldous\/CircularQuay\/blob\//);
+});
+
 test('actual gesture module wires document events, keeps one navigation and clears interrupted/expired gestures', async t => {
   const x = browser(t); const paths = []; x.window.location.assign = path => paths.push(path); await import(`./landing-navigation.js?owned-events=${++sequence}`); const target = x.document.querySelector('#app');
   x.event(x.document, 'touchstart', { target, touches: [{ clientX: 10, clientY: 100 }] }); x.event(x.document, 'touchcancel'); x.event(x.document, 'touchend', { changedTouches: [{ clientX: 10, clientY: 0 }] }); assert.deepEqual(paths, []);

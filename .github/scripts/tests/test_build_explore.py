@@ -505,15 +505,15 @@ class BuildExploreFullSnapshotContracts(unittest.TestCase):
         self.assertFalse((self.content / "private-not-selected.js").exists())
         EXPLORE.build(check=True)
 
-    def test_actual_cli_copy_detached_import_and_refresh_check_stay_owned(self) -> None:
+    def test_actual_source_cli_main_uses_temporary_owned_snapshot(self) -> None:
         repository = self.root / "cli-repository"
         landing = repository / "examples/landing-motion"
         landing.mkdir(parents=True)
-        script = landing / "build-explore.py"
-        script.write_bytes(SCRIPT.read_bytes())
+        relocated_script = landing / "build-explore.py"
         inputs = {"documents": ["README.md"], "assets": [], "repositoryContextRef": "owned context"}
         (landing / "explore-documents.json").write_text(json.dumps(inputs))
         (repository / "README.md").write_text("# Owned CLI\n\nBody\n")
+
         def metadata(arguments, *, cwd, text):
             self.assertEqual(repository, cwd)
             self.assertIs(text, True)
@@ -522,16 +522,26 @@ class BuildExploreFullSnapshotContracts(unittest.TestCase):
             if arguments == ["git", "branch", "--show-current"]:
                 return "\n"
             raise AssertionError("undeclared CLI subprocess")
-        with mock.patch.object(subprocess, "check_output", side_effect=metadata) as observation, \
-                mock.patch.object(sys, "argv", [str(script), "--refresh-local-source"]):
-            namespace = runpy.run_path(str(script), run_name="__main__")
+
+        original_resolve = Path.resolve
+
+        def resolve_from_temporary_snapshot(path, *arguments, **keywords):
+            if path == SCRIPT:
+                return relocated_script
+            return original_resolve(path, *arguments, **keywords)
+
+        with mock.patch.object(Path, "resolve", autospec=True, side_effect=resolve_from_temporary_snapshot), \
+                mock.patch.object(subprocess, "check_output", side_effect=metadata) as observation, \
+                mock.patch.object(sys, "argv", [str(SCRIPT), "--refresh-local-source"]):
+            namespace = runpy.run_path(str(SCRIPT), run_name="__main__")
         self.assertEqual("2" * 40, namespace["CURRENT_BRANCH"])
         self.assertEqual(2, observation.call_count)
         generated = landing / "explore-content/readme.js"
         before = (generated.read_bytes(), generated.stat().st_mtime_ns)
-        with mock.patch.object(subprocess, "check_output", side_effect=metadata), \
-                mock.patch.object(sys, "argv", [str(script), "--check"]):
-            runpy.run_path(str(script), run_name="__main__")
+        with mock.patch.object(Path, "resolve", autospec=True, side_effect=resolve_from_temporary_snapshot), \
+                mock.patch.object(subprocess, "check_output", side_effect=metadata), \
+                mock.patch.object(sys, "argv", [str(SCRIPT), "--check"]):
+            runpy.run_path(str(SCRIPT), run_name="__main__")
         self.assertEqual(before, (generated.read_bytes(), generated.stat().st_mtime_ns))
         self.assertIn(b"Owned CLI", before[0])
 
@@ -542,6 +552,14 @@ class BuildExploreFullSnapshotContracts(unittest.TestCase):
         parser.close()
         self.assertEqual('<p>A&amp;&#65;<br></p><source><picture></picture><section>safe</section>', "".join(parser.out))
         self.assertEqual([], external)
+        parser = EXPLORE.SafeHtml("README.md", lambda _: None, [])
+        parser.drop_depth = 1
+        parser.handle_entityref("amp")
+        parser.handle_charref("65")
+        self.assertEqual([], parser.out)
+        sanitizer = EXPLORE.RenderedHtmlSanitizer()
+        sanitizer.handle_starttag("source", [("srcset", "/explore-content/assets/owned.svg")])
+        self.assertEqual('<source srcset="/explore-content/assets/owned.svg">', "".join(sanitizer.out))
         self.assertEqual('<h2 id="owned">Title</h2><code>x</code><source>',
                          EXPLORE.sanitize_rendered_html('<h2 id="owned" bad="x">Title</h2><code class="other">x</code><source srcset="https://example.invalid/x">'))
         self.assertEqual('<p>x</p>', EXPLORE.sanitize_rendered_html('<p>x</wrong></p>'))

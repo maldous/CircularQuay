@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, symlink, mkdir, open, lstat, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, symlink, mkdir, open, lstat, rm, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -50,6 +50,33 @@ test('bounded actual owned-file reads refuse directory/symlink/oversize and pres
   const large = join(root, 'large'); await writeFile(large, Buffer.alloc(4 * 1024 * 1024 + 1)); await assert.rejects(V.readBounded(large), /byte limit/);
   await writeFile(file, Buffer.from([255])); await assert.rejects(V.readBounded(file), /not UTF-8/);
   assert.equal((await lstat(large)).size, 4 * 1024 * 1024 + 1);
+});
+
+test('controlled report IO refuses a same-file size change after the read', { concurrency: false }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'cq-owned-report-race-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, 'coverage.json');
+  await writeFile(file, JSON.stringify(report()));
+
+  const probe = await open(file, 'r');
+  const handlePrototype = Object.getPrototypeOf(probe);
+  await probe.close();
+  const originalRead = handlePrototype.read;
+  let truncated = false;
+  handlePrototype.read = async function (...args) {
+    const result = await originalRead.apply(this, args);
+    if (!truncated) {
+      truncated = true;
+      await truncate(file, 0);
+    }
+    return result;
+  };
+  try {
+    await assert.rejects(V.readBounded(file), /coverage report changed while it was read/);
+    assert.equal(truncated, true);
+  } finally {
+    handlePrototype.read = originalRead;
+  }
 });
 
 test('held descriptor identity rejects every changed/nonregular/unsafe-integer variant using owned names', async t => {

@@ -45,6 +45,15 @@ test('clears a pending single touch when a multi-touch gesture begins', () => {
   assert.deepEqual(paths, []);
 });
 
+test('opens Explore once for one completed eligible upward touch gesture', () => {
+  const { paths, gestures } = controller();
+  gestures.onTouchStart({ target: plainTarget, touches: [point(100, 240)] });
+  gestures.onTouchEnd({ changedTouches: [point(104, 160)] });
+  assert.deepEqual(paths, ['/explore']);
+  gestures.onTouchEnd({ changedTouches: [point(104, 160)] });
+  assert.deepEqual(paths, ['/explore']);
+});
+
 test('protects anchors and header controls from gesture navigation', () => {
   assert.equal(isIgnoredGestureTarget(linkTarget), true);
   const { paths, gestures } = controller();

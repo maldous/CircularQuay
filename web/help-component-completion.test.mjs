@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { browser, publicHelpFetcher } from './coverage-dom-fixture.test.mjs';
+import { browser, Element, publicHelpFetcher } from './coverage-dom-fixture.test.mjs';
 import { helpRelease } from './help-release.js';
 import * as contract from './help-contract.js';
 import { searchHelp, buildHelpPostings } from './help-search.js';
@@ -107,4 +107,18 @@ test('payload transport grammar refuses null bodies, failed HTTP, misleading len
   for (const res of [response(null), response('{}', {}, 404), response('{}', { 'Content-Length': 'NaN' }), response('{}', { 'Content-Length': '4194305' }), response('{}', { 'Content-Type': '' }), response('{')]) await assert.rejects(contract.readHelpJson(res), /unavailable or incompatible/);
   await assert.rejects(contract.readHelpJson(response('{}'), { bytes: 3, sha256: '0'.repeat(64) }), /unavailable or incompatible/);
   for (const value of [null, [], { path: '/help/generated/article-a-' + '0'.repeat(64) + '.json', sha256: '0'.repeat(64), bytes: 0 }, { path: '/help/generated/catalog-' + '0'.repeat(64) + '.json', sha256: '0'.repeat(64), bytes: Number.MAX_SAFE_INTEGER }]) assert.throws(() => contract.validateHelpAsset(value));
+});
+
+test('an unexpected initial search setup failure reports the fixed error state without retaining workspace data', async t => {
+  const x = browser(t); const original = Element.prototype.setAttribute; let failOnce = true; const logged = [];
+  t.mock.method(Element.prototype, 'setAttribute', function(key, value) {
+    if (failOnce && key === 'role' && value === 'status' && this.classList.contains('help-status') && this.parentNode) { failOnce = false; throw Error('owned initial status failure'); }
+    return original.call(this, key, value);
+  });
+  t.mock.method(console, 'error', (...args) => logged.push(args));
+  globalThis.fetch = publicHelpFetcher([]);
+  const { mountHelp } = await load('help.js'); const root = x.document.querySelector('#app'); const view = mountHelp(root);
+  await x.until(() => root.querySelector('.help-status').getAttribute('role') === 'alert');
+  assert.match(root.querySelector('.help-status').textContent, /could not load/); assert.equal(logged.length, 1); assert.equal(x.writes.length, 0);
+  view.dispose();
 });

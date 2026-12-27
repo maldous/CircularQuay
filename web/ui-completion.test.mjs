@@ -13,6 +13,7 @@ function fixture(t, plane = 'local', options = {}) {
   const source = plane === 'local' ? localModel : remoteModel; const model = structuredClone(source); const observed = {};
   model.parseDocument = parseDocument; model.replacePolicy = replacePolicy;
   for (const name of ['configuration', 'workbench']) model[name] = (root, state, hooks) => { observed.state = state; observed.hooks = hooks; root.innerHTML = `<main id="main">Owned ${name} delegate</main>`; };
+  options.configure?.(model, observed);
   start(model); const root = x.document.querySelector('#app');
   const node = selector => { const result = x.document.querySelector(selector); assert.ok(result, `actual rendered ${selector}`); return result; };
   const route = value => { x.location.hash = '#/' + value; x.window.dispatchEvent({ type: 'hashchange' }); };
@@ -202,4 +203,37 @@ test('local configuration and workbench delegated callbacks retain safe draft li
   x.observed.hooks.changed(false);
   x.observed.hooks.reset();
   assert.equal(x.location.hash, '#/settings');
+});
+
+test('remote landing and synthetic variable validation preserve the declared presentation and bounded refusals', async t => {
+  const x = fixture(t, 'remote', { configure(model) {
+    model.navigation.Account.push('variables', 'configuration');
+    model.collections.variables = structuredClone(localModel.collections.variables);
+    model.collections.sources = structuredClone(localModel.collections.sources);
+  } });
+  x.route('landing'); assert.match(x.root.textContent, /LOCAL CONFIGURATION/);
+  x.route('account/variables'); x.change('#persona', 'Global administrator');
+  const form = () => x.node('#record-form');
+  const put = (key, value) => { form().querySelector(`[name=${key}]`).value = value; };
+  x.action('create'); put('name', 'invalid-name'); x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /valid environment variable/);
+  x.action('close-dialog');
+  x.action('edit', '[data-id="var-1"]'); put('name', 'RENAMED'); x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /organization value is locked/);
+  x.action('close-dialog'); x.action('create'); put('name', 'OWNED'); put('origin', 'Organization locked'); x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /cannot create an organization lock/);
+});
+
+test('profile enrollment creates both synthetic associations and confirmation reports a guided failure', async t => {
+  const x = fixture(t, 'remote'); x.route('account/profiles'); x.change('#persona', 'Global administrator');
+  const beforeProfiles = remoteModel.collections.profiles.rows.length;
+  const beforeAssociations = remoteModel.collections.associations.rows.length;
+  x.action('create');
+  for (const [key, value] of Object.entries({ name: 'Owned enrollment', environment: 'development', custody: 'Software', mode: 'online', status: 'pending' })) x.node(`#record-form [name=${key}]`).value = value;
+  x.submit('#record-form'); await x.drain();
+  assert.equal(x.saved().collections.profiles.rows.length, beforeProfiles + 1);
+  assert.equal(x.saved().collections.associations.rows.length, beforeAssociations + 2);
+  assert.deepEqual(x.saved().collections.associations.rows.slice(-2).map(row => row.kind), ['KMS', 'age']);
+
+  const local = fixture(t, 'local', { configure(model) { model.replacePolicy = () => { throw Error('Owned guided failure'); }; } });
+  local.route('sources');
+  local.action('edit', '[data-id="source-2"]'); local.action('delete', '[data-id="source-2"]'); local.submit('#confirmation'); await local.drain();
+  assert.match(local.notice(), /Owned guided failure/);
 });

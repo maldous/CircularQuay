@@ -5,11 +5,16 @@ import { browser } from '../../web/coverage-dom-fixture.test.mjs';
 
 let sequence = 0;
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
-async function fixture(t, { reduced = false, failImages = false, sparse = false } = {}) {
+async function fixture(t, { reduced = false, failImages = false, sparse = false, malformedVariants = false } = {}) {
   const html = sparse ? '<section class="journey"><div class="ecosystem"></div></section>' : await readFile(new URL('./index.html', import.meta.url), 'utf8');
   const x = browser(t, { html }); const root = x.document.documentElement; root.lang = 'en'; root.dataset.reducedMotion = String(reduced);
   if (failImages) x.document.imageFailures.add('*');
   const ecosystem = x.document.querySelector('.ecosystem'); ecosystem.rect = rect(0, 0, 1000, 600);
+  if (malformedVariants) {
+    const node = x.document.querySelector('.flow-node');
+    node.dataset.node = 'synthetic-malformed-variants';
+    node.dataset.variants = '{not-json';
+  }
   const hub = x.document.querySelector('.hub-disc'); if (hub) hub.rect = rect(450, 250, 100, 100);
   for (const [index, node] of x.document.querySelectorAll('.flow-node').entries()) node.rect = rect(['identity', 'identity-2', 'local', 'remote'].includes(node.dataset.node) ? 20 : 820, 50 + index % 4 * 120, 150, 75);
   for (const [index, node] of x.document.querySelectorAll('.optional-node').entries()) { const top = ['age', 'kms', 'signed'].includes(node.dataset.optional); node.rect = rect(180 + index % 3 * 300, top ? 70 : 470, 100, 50); const face = node.querySelector('.optional-face'); if (face) face.rect = { ...node.rect }; }
@@ -87,8 +92,43 @@ test('image failure takes the real static fallback and later failed transitions 
   assert.equal(x.document.querySelector('#session-story').classList.contains('is-transitioning'), false); assert.ok(x.frames.size <= 2);
 });
 
+test('a queued icon handoff fails closed after successful preload and releases the pending transition', async t => {
+  const x = await fixture(t); x.visibility(true);
+  const OriginalImage = globalThis.Image;
+  globalThis.Image = class extends OriginalImage {
+    constructor() {
+      super();
+      Object.defineProperty(this, 'onload', {
+        configurable: true,
+        get: () => this.wrappedOnload,
+        set: handler => {
+          this.wrappedOnload = (...args) => {
+            handler?.(...args);
+            x.document.imageFailures.add('*');
+          };
+        },
+      });
+    }
+  };
+  const session = x.root.dataset.session;
+  for (let time = 32; time <= 30000 && !x.document.imageFailures.has('*'); time += 500) {
+    await x.frame(time); await x.advance(500);
+  }
+  assert.equal(x.document.imageFailures.has('*'), true);
+  await x.drain();
+  assert.equal(x.root.dataset.session, session);
+  assert.equal(x.document.querySelector('#session-story').classList.contains('is-transitioning'), false);
+});
+
 test('optional absent presentation nodes do not invent a provider action or require an SVG implementation', async t => {
   const x = await fixture(t, { sparse: true, reduced: true });
   assert.equal(x.root.dataset.layoutReady, 'true'); assert.equal(x.root.dataset.playing, 'false');
   assert.equal(x.document.querySelector('.flow-marker'), null); assert.equal(x.sources.length, 0);
+});
+
+test('malformed retained variant metadata falls back without preventing the synthetic scene', async t => {
+  const x = await fixture(t, { malformedVariants: true, reduced: true });
+  assert.equal(x.root.dataset.layoutReady, 'true');
+  assert.equal(x.document.querySelector('.journey').getAttribute('aria-busy'), 'false');
+  assert.equal(x.root.dataset.playing, 'false');
 });
