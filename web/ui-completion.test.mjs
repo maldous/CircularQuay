@@ -209,6 +209,7 @@ test('remote landing and synthetic variable validation preserve the declared pre
   const x = fixture(t, 'remote', { configure(model) {
     model.navigation.Account.push('variables', 'configuration');
     model.collections.variables = structuredClone(localModel.collections.variables);
+    model.collections.environments = structuredClone(localModel.collections.environments);
     model.collections.sources = structuredClone(localModel.collections.sources);
   } });
   x.route('landing'); assert.match(x.root.textContent, /LOCAL CONFIGURATION/);
@@ -216,6 +217,10 @@ test('remote landing and synthetic variable validation preserve the declared pre
   const form = () => x.node('#record-form');
   const put = (key, value) => { form().querySelector(`[name=${key}]`).value = value; };
   x.action('create'); put('name', 'invalid-name'); x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /valid environment variable/);
+  x.action('close-dialog');
+  x.action('create');
+  for (const [key, value] of Object.entries({ name: 'OWNED_MISSING_ENVIRONMENT', kind: 'Non-secret literal', value: 'fixture', source: '', environment: 'missing-fixture-environment', origin: 'Environment', expires: '' })) put(key, value);
+  x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /Choose an existing local environment/);
   x.action('close-dialog');
   x.action('edit', '[data-id="var-1"]'); put('name', 'RENAMED'); x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /organization value is locked/);
   x.action('close-dialog'); x.action('create'); put('name', 'OWNED'); put('origin', 'Organization locked'); x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /cannot create an organization lock/);

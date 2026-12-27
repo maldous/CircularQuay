@@ -566,6 +566,9 @@ class BuildExploreFullSnapshotContracts(unittest.TestCase):
         sanitizer = EXPLORE.RenderedHtmlSanitizer()
         sanitizer.handle_starttag("source", [("srcset", "/explore-content/assets/owned.svg")])
         self.assertEqual('<source srcset="/explore-content/assets/owned.svg">', "".join(sanitizer.out))
+        sanitizer.handle_starttag("img", [("src", "/explore-content/assets/owned.svg"), ("alt", 'owned "asset"')])
+        self.assertEqual('<source srcset="/explore-content/assets/owned.svg"><img src="/explore-content/assets/owned.svg" alt="owned &quot;asset&quot;">',
+                         "".join(sanitizer.out))
         self.assertEqual('<h2 id="owned">Title</h2><code>x</code><source>',
                          EXPLORE.sanitize_rendered_html('<h2 id="owned" bad="x">Title</h2><code class="other">x</code><source srcset="https://example.invalid/x">'))
         self.assertEqual('<p>x</p>', EXPLORE.sanitize_rendered_html('<p>x</wrong></p>'))
