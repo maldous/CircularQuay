@@ -110,6 +110,107 @@ test('schema and bundled-example failures stay local, fixed and nonactivating', 
   const messages = []; await module.performConfigurationAction(async () => { throw Error('PRIVATE_FILE_DATA'); }, text => messages.push(text)); assert.equal(messages.length, 1); assert.ok(!messages[0].includes('PRIVATE')); assert.match(messages[0], /no native operation/);
 });
 
+test('a delayed bundled example cannot replace a newer edit or a saved draft', async t => {
+  const policy = { sources: { own: { location: 'original' } } };
+  const schema = { properties: { sources: { additionalProperties: {
+    properties: { location: { type: 'string' } },
+  } } } };
+  const x = await editor(t, policy, schema);
+  const example = JSON.stringify({ sources: { different: { location: 'example' } } });
+  const pending = [];
+  globalThis.fetch = path => new Promise(resolve => {
+    assert.equal(path, '/local/linux-example.json');
+    pending.push(() => resolve({ ok: true, text: async () => example }));
+  });
+  const first = x.action('load-linux');
+  x.input('[data-pointer="/sources/own/location"][data-type]', 'new-edit');
+  pending.shift()();
+  await first;
+  assert.equal(x.proposal().sources.own.location, 'new-edit');
+  assert.equal(x.saves(), 0);
+
+  await x.action('save');
+  const second = x.action('load-linux');
+  await x.action('load-policy');
+  const saves = x.saves();
+  pending.shift()();
+  await second;
+  assert.equal(x.proposal().sources.own.location, 'new-edit');
+  assert.deepEqual(x.state.nativeEditor.document, x.state.policy);
+  assert.equal(x.saves(), saves);
+});
+
+test('an unavailable superseded example cannot replace the active editor notice', async t => {
+  const x = await editor(t);
+  const pending = [];
+  globalThis.fetch = path => new Promise((resolve, reject) => {
+    assert.equal(path, '/local/linux-example.json');
+    pending.push({ resolve, reject });
+  });
+  const older = x.action('load-linux');
+  const newer = x.action('load-linux');
+  pending[1].resolve({ ok: true, text: async () => '{"version":1,"owned":"winner"}' });
+  await newer;
+  pending[0].reject(new Error('OWNED_STALE_FAILURE'));
+  await older;
+  assert.equal(x.proposal().owned, 'winner');
+  assert.match(x.root.querySelector('.cfg-message').textContent, /Imported locally/);
+  assert.equal(x.saves(), 1);
+
+  const leaving = x.action('load-linux');
+  x.location.hash = '#/workbench/configuration';
+  pending[2].resolve({ ok: true, text: async () => '{"version":1,"owned":"after leaving"}' });
+  await leaving;
+  assert.equal(x.state.nativeEditor.document.owned, 'winner');
+  assert.equal(x.saves(), 1);
+});
+
+test('a pending example cannot dismiss a field dialog or remount an old editor', async t => {
+  const x = await editor(t, { sources: { own: {} } }, { properties: {
+    sources: { additionalProperties: { type: 'object' } },
+  } });
+  const pending = [];
+  globalThis.fetch = path => new Promise(resolve => {
+    assert.equal(path, '/local/linux-example.json');
+    pending.push(() => resolve({ ok: true, text: async () => '{"sources":{"example":{}}}' }));
+  });
+
+  const dialogLoad = x.action('load-linux');
+  await x.action('map-add', { pointer: '/sources' });
+  const name = x.root.querySelector('#cfg-dialog-form [name="key"]');
+  name.value = 'in-progress';
+  pending.shift()();
+  await dialogLoad;
+  assert.ok(x.root.querySelector('#cfg-dialog-form [name="key"]') === name, 'the open entry dialog stays in place');
+  assert.equal(name.value, 'in-progress');
+  assert.equal(x.saves(), 0);
+  await x.action('close');
+
+  const formerView = x.action('load-linux');
+  x.root.innerHTML = '<div class="configuration"><h1>Current editor instance</h1></div>';
+  pending.shift()();
+  await formerView;
+  assert.equal(x.root.querySelector('h1').textContent, 'Current editor instance');
+  assert.equal(x.saves(), 0);
+});
+
+test('a late schema failure leaves another route intact', async t => {
+  const x = browser(t, { hash: '#/configuration' });
+  const root = x.document.querySelector('#app');
+  let rejectSchema;
+  globalThis.fetch = path => new Promise((_, reject) => {
+    assert.equal(path, '/local/policy-schema.json');
+    rejectSchema = reject;
+  });
+  const { configuration } = await import(`./local/configuration.js?leaving-schema=${++sequence}`);
+  const mounting = configuration(root, { policy: {} }, {});
+  x.location.hash = '#/workbench';
+  root.innerHTML = '<main><h1>Current workbench</h1></main>';
+  rejectSchema(new Error('Owned schema failure'));
+  await mounting;
+  assert.equal(root.querySelector('h1').textContent, 'Current workbench');
+});
+
 test('replaced configuration import dialogs never receive stale read completions or raw errors', async t => {
   const x = await editor(t); const before = structuredClone(x.state.policy);
   for (const fail of [false, true]) {

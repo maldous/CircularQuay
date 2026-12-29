@@ -78,9 +78,18 @@ export async function performConfigurationAction(run, reportFailure) {
 }
 
 export async function configuration(root, state, hooks) {
-  root.innerHTML = '<main><h1>Complete configuration</h1><p role="status">Loading the bundled local schema…</p></main>';
+  const onConfigurationRoute = () => root.isConnected && location.hash.replace(/^#\//, '').split('/')[0] === 'configuration';
+  root.innerHTML = '<main data-cfg-loading><h1>Complete configuration</h1><p role="status">Loading the bundled local schema…</p></main>';
+  const loading = root.querySelector('[data-cfg-loading]');
+  const ownsLoadingView = () => onConfigurationRoute() && root.querySelector('[data-cfg-loading]') === loading;
   let schema;
-  try { schema = await loadSchema(); } catch (error) { root.innerHTML = `<main><h1>Schema unavailable</h1><p>${h(error.message)}</p><a href="#/workbench">Back to workbench</a></main>`; return; }
+  try {
+    schema = await loadSchema();
+  } catch (error) {
+    if (ownsLoadingView()) root.innerHTML = `<main><h1>Schema unavailable</h1><p>${h(error.message)}</p><a href="#/workbench">Back to workbench</a></main>`;
+    return;
+  }
+  if (!ownsLoadingView()) return;
   // The untouched source and editable proposal remain separate. Absent/false/
   // empty/null values are never materialized or removed merely by rendering.
   const saved = state.nativeEditor;
@@ -95,6 +104,8 @@ export async function configuration(root, state, hooks) {
   const invalidControls = new Map();
   let showAbsent = false;
   let moreActionsOpen = false;
+  let replacementRevision = 0;
+  let editorView;
   let openPaths = new Set(['/sources', '/workloads', '/mcp', '/observability', '/repository', '/composition', '/grants', '/updates']);
   const notify = text => { message = text; render(); };
   const check = () => {
@@ -103,7 +114,13 @@ export async function configuration(root, state, hooks) {
     for (const pointer of invalidControls.keys()) errors.push(`${pointer}: enter a finite JSON number; unsaved input retained`);
     return errors;
   };
-  const change = () => { removalUndo = null; dirty = true; hooks.changed(true); check(); };
+  const change = () => {
+    replacementRevision++;
+    removalUndo = null;
+    dirty = true;
+    hooks.changed(true);
+    check();
+  };
   const update = (pointer, value) => {
     const parts = keys(pointer); const key = parts.pop(); const target = parts.reduce((current, part) => hasOwn(current, part) ? current[part] : undefined, document);
     if (!target || typeof target !== 'object') throw new Error('The selected configuration path is no longer an own object path.');
@@ -174,10 +191,11 @@ export async function configuration(root, state, hooks) {
     return `<div class="cfg-field ${ownErrors.length ? 'invalid' : ''}"><div class="cfg-field-label"><label>${h(label(name))}</label>${removeButton}</div>${hint}${typeChoice}${control}${sensitive ? `<small>Masked local value. No transport. This field remains editable.</small>` : ''}${issue}</div>`;
   }
   function render() {
-    if (!root.isConnected || !location.hash.includes('configuration')) return;
+    if (!onConfigurationRoute()) return;
     const selectedSchema = hasOwn(schema.properties, section) ? schema.properties[section] : {};
     const sections = sidebarSections(document);
     root.innerHTML = `<div class="configuration"><header class="cfg-header"><a class="wordmark" href="#/workbench">${brandMarkup('LOCAL CONFIGURATION')}</a><div><h1>Complete configuration</h1><p>Local editor · no native execution · ${dirty ? 'Unsaved changes' : 'Saved / unchanged'}</p></div></header><div class="cfg-toolbar"><button data-cfg="load-linux">Load example</button><button data-cfg="validate" class="quiet">Validate</button><button data-cfg="save">Save locally</button><details class="cfg-more" ${moreActionsOpen ? 'open' : ''}><summary>More actions</summary><div class="cfg-more-items"><button data-cfg="load-policy" class="quiet">Load saved policy</button><button data-cfg="import" class="quiet">Import JSON</button><button data-cfg="export" class="quiet">Export JSON</button><button data-cfg="discard" class="quiet">Discard</button><button data-cfg="coverage" class="quiet">Field coverage</button></div></details><a href="#/workbench">← Workbench</a></div><div class="cfg-message" role="status">${h(message)}${removalUndo ? '<button class="quiet" data-cfg="undo-remove">Undo removal</button>' : ''}</div><div class="cfg-layout"><aside class="cfg-sidebar"><label>Find field<input type="search" id="cfg-search" value="${h(search)}" placeholder="e.g. activation, timeout, DPoP"></label><label class="cfg-section-picker">Section<select id="cfg-section-picker">${sidebarSelectorMarkup(sections, section)}</select></label><nav aria-label="Configuration sections">${sidebarNavigationMarkup(sections, document, section)}</nav><details class="cfg-scope"><summary>Editing scope</summary><p>All supported native fields are editable here. No native code or provider connection runs. Window and custody previews remain in the workbench.</p></details></aside><main class="cfg-content"><div class="cfg-section-head"><h2>${h(sections[section])}</h2><span>${Object.hasOwn(document, section) ? 'Present in proposal' : 'Absent · unchanged until explicitly added'}</span></div>${search ? `<p class="hint">Search applies to field paths in the selected section, including fields available through “Add supported field”.</p>` : ''}${Object.hasOwn(document, section) ? field(document[section], selectedSchema, `/${section}`, section) : `<div class="cfg-absent"><p>This optional section is absent. Rendering does not insert it.</p><button data-cfg="add-root" data-section="${h(section)}">Add ${h(sections[section])}</button></div>`}<section class="cfg-errors" aria-label="Validation findings"><h2>${errors.length ? `${errors.length} validation finding(s)` : 'Validation'}</h2>${errors.length ? `<ul>${errors.slice(0, 80).map(e => `<li>${h(e)}</li>`).join('')}</ul>` : '<p>No browser schema findings in the last check. Full native protected-file, composition, provider and authorization checks remain required.</p>'}</section><details class="cfg-diff"><summary>Untouched source / proposed changes</summary><p>Untouched source remains in browser storage. No parser/renderer defaults are applied.</p><div class="cfg-two"><div><h3>Untouched source</h3><pre>${h(JSON.stringify(original, null, 2))}</pre></div><div><h3>Current proposal</h3><pre>${h(JSON.stringify(document, null, 2))}</pre></div></div></details></main></div><dialog id="cfg-dialog" aria-labelledby="cfg-dialog-title"></dialog></div>`;
+    editorView = root.querySelector('.configuration');
     bind();
   }
   function bind() {
@@ -229,9 +247,23 @@ export async function configuration(root, state, hooks) {
   function importText(text) {
     const parsed = parseDocument(text);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Policy root must be an object.');
+    replacementRevision++;
     removalUndo = null; original = clone(parsed); document = clone(parsed); section = 'sources'; dirty = false; hooks.changed(false); check();
     state.nativeEditor = { original: clone(original), document: clone(document) }; hooks.save();
     notify(`Imported locally without coercion. ${errors.length} schema finding(s); unknown fields preserved. No native/provider check.`);
+  }
+  async function loadExample() {
+    const revision = ++replacementRevision;
+    const stillCurrent = () => revision === replacementRevision && onConfigurationRoute() &&
+      root.querySelector('.configuration') === editorView;
+    let text;
+    try {
+      text = await fetchExampleDocument();
+    } catch (error) {
+      if (stillCurrent()) throw error;
+      return;
+    }
+    if (stillCurrent()) importText(text);
   }
   async function action(name, attributes) {
     if (name === 'section') { section = attributes.section; search = ''; render(); }
@@ -240,7 +272,7 @@ export async function configuration(root, state, hooks) {
       importText(JSON.stringify(state.policy));
     } else if (name === 'load-linux') {
       if (dirty) { notify('Save or discard the current proposal before loading a different source.'); return; }
-      importText(await fetchExampleDocument());
+      await loadExample();
     } else if (name === 'add-root') {
       const rootSchema = hasOwn(schema.properties, attributes.section) ? schema.properties[attributes.section] : {};
       update(`/${attributes.section}`, defaultValue(rootSchema));
@@ -261,6 +293,7 @@ export async function configuration(root, state, hooks) {
     else if (name === 'append') { const array = get(document, attributes.pointer); const s = shape(findSchema(attributes.pointer), schema); array.push(defaultValue(s.items || {})); change(); openPaths.add(`${attributes.pointer}/${array.length - 1}`); render(); }
     else if (name === 'replace-null') { update(attributes.pointer, defaultValue(findSchema(attributes.pointer))); render(); }
     else if (name === 'map-add') {
+      replacementRevision++;
       const parentSchema = shape(findSchema(attributes.pointer), schema);
       const nameSchema = shape(parentSchema.propertyNames || {}, schema);
       const choices = nameSchema.enum;
@@ -273,11 +306,13 @@ export async function configuration(root, state, hooks) {
     else if (name === 'validate') { check(); notify(`${errors.length ? 'Validation rejected this proposal' : 'Checked locally: schema and references passed. Next: review your proposal, then save locally or export JSON'}. Native filesystem, signature, include resolution, lifecycle and provider validation have not run.`); }
     else if (name === 'save') {
       if (invalidControls.size) { notify('Correct or discard invalid numeric inputs before saving. No value was coerced or lost.'); return; }
+      replacementRevision++;
       removalUndo = null; check(); state.nativeEditor = { original: clone(original), document: clone(document) };
       // Invalid/forward documents can be retained as drafts without falsely accepting them as policy.
       if (!errors.length) state.policy = clone(document);
       dirty = false; hooks.changed(false); hooks.save(); notify(errors.length ? 'Saved locally as an INVALID draft with all fields intact. Active native policy was not replaced.' : 'Saved locally. No native validation or activation occurred.');
     } else if (name === 'discard') {
+      replacementRevision++;
       removalUndo = null; invalidControls.clear(); document = clone(original); check();
       // Persist the restored document so navigation/reload cannot resurrect the
       // discarded proposal. Invalid imported sources remain drafts only.
@@ -291,6 +326,7 @@ export async function configuration(root, state, hooks) {
     else if (name === 'close') root.querySelector('#cfg-dialog').close();
     else if (name === 'import') {
       if (dirty) { notify('Save or discard the current proposal before importing.'); return; }
+      replacementRevision++;
       dialogForm('Import local configuration JSON', '<label>JSON document<textarea name="json" id="cfg-import-text" required spellcheck="false"></textarea></label><label>Or select a local JSON file<input id="cfg-import-file" type="file" accept="application/json,.json"></label><p>Duplicate keys and malformed JSON reject the import. Unknown/unsupported fields remain visible with validation errors.</p>', 'Import locally', form => importText(form.get('json')));
       const fileText = root.querySelector('#cfg-import-text');
       const fileError = root.querySelector('#cfg-dialog-error');
