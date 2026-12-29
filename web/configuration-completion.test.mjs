@@ -825,3 +825,162 @@ test('an optional section without schema metadata stays absent until explicitly 
   assert.deepEqual(x.state.policy, policy);
   assert.equal(x.saves(), 0);
 });
+
+test('the editor renders composed schema fields with public help paths and keeps unknown entries visible', async t => {
+  const key = 'card/~example';
+  const unknown = 'older & <label>';
+  const policy = { sources: { [key]: { widths: [6], showLegend: false, [unknown]: 'Keep me' } } };
+  const schema = {
+    properties: { sources: { type: 'object', additionalProperties: { allOf: [{ $ref: '#/$defs/card' }] } } },
+    $defs: { card: { additionalProperties: false, properties: {
+      widths: { type: 'array', items: { type: 'integer', minimum: 2, maximum: 8 } },
+      showLegend: { type: 'boolean' }, layout: { enum: ['Compact', 'Spacious'] },
+    } } },
+  };
+  const x = await editor(t, policy, schema);
+  const path = '/sources/card~1~0example';
+  const card = x.root.querySelector(`details[data-path="${path}"]`);
+  assert.equal(card.getAttribute('data-help-schema'), '/sources/{id}');
+
+  const width = card.querySelector(`input[data-pointer="${path}/widths/0"]`);
+  assert.equal(width.getAttribute('aria-label'), `${path}/widths/0`);
+  assert.equal(width.getAttribute('data-help-schema'), '/sources/{id}/widths/*');
+  assert.equal(width.getAttribute('inputmode'), 'decimal');
+  assert.equal(width.value, '6');
+  assert.equal(width.closest('.cfg-field').querySelector('.cfg-path').textContent, `${path}/widths/0 · min 2 · max 8`);
+  const legend = card.querySelector(`select[data-pointer="${path}/showLegend"]`);
+  assert.equal(legend.getAttribute('data-help-schema'), '/sources/{id}/showLegend');
+  assert.equal(legend.value, 'false');
+  assert.ok(card.querySelector(`select[data-add-select="${path}"] option[value="layout"]`));
+
+  const unsupported = card.querySelector('.cfg-unsupported');
+  assert.equal(unsupported.textContent, `Unsupported field preserved: ${unknown}. Native schema rejects it.`);
+  assert.equal(unsupported.querySelector('label'), null);
+  const retained = card.querySelectorAll('input[data-pointer]').find(input => input.dataset.pointer === `${path}/${unknown}`);
+  assert.equal(retained.value, 'Keep me');
+  assert.equal(retained.getAttribute('data-help-schema'), null);
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+});
+
+test('one editor revalidates mixed display fields after rejecting a non-finite draft number', async t => {
+  const policy = { sources: { width: 4, density: 'legacy', showLegend: false } };
+  const schema = { properties: { sources: { type: 'object', properties: {
+    width: { type: 'number', minimum: 2, maximum: 8 },
+    density: { enum: ['Compact', 'Spacious'] },
+    showLegend: { type: 'boolean' },
+  } } } };
+  const x = await editor(t, policy, schema);
+  const message = () => x.root.querySelector('.cfg-message').textContent;
+  const findings = () => x.root.querySelector('.cfg-errors').textContent;
+  const width = 'input[data-pointer="/sources/width"]';
+  const density = 'select[data-pointer="/sources/density"]';
+  const legend = 'select[data-pointer="/sources/showLegend"]';
+
+  await x.action('validate');
+  assert.match(message(), /^Validation rejected this proposal/);
+  assert.match(findings(), /\/sources\/density: must be a supported enum value/);
+  assert.equal(x.root.querySelector(density).options[0].textContent, 'Unsupported/unknown: legacy');
+
+  const pendingWidth = x.root.querySelector(width);
+  pendingWidth.value = '1e999';
+  pendingWidth.oninput({ target: pendingWidth });
+  assert.equal(pendingWidth.validationMessage, 'Enter a finite JSON number.');
+  await x.action('validate');
+  assert.match(findings(), /\/sources\/width: enter a finite JSON number/);
+  assert.equal(x.root.querySelector(width).value, '1e999');
+  assert.deepEqual(x.proposal(), policy);
+
+  x.input(width, '6e0');
+  x.input(density, 'Compact');
+  x.input(legend, 'true');
+  await x.action('validate');
+  assert.match(message(), /^Checked locally: schema and references passed/);
+  assert.match(findings(), /No browser schema findings/);
+  assert.equal(x.root.querySelector(width).value, '6');
+  assert.deepEqual(x.proposal(), { sources: { width: 6, density: 'Compact', showLegend: true } });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+  assert.deepEqual(x.exports, []);
+});
+
+test('changing between named-label dialogs keeps their schema controls distinct and cancels tentative names', async t => {
+  const enumeratedLabel = 'alternate & <caption>';
+  const pattern = '^[a-z][a-z-]*$';
+  const policy = { sources: { choices: {}, patterned: {}, plain: {} } };
+  const schema = { properties: { sources: { type: 'object', properties: {
+    choices: { type: 'object', additionalProperties: { type: 'string' }, propertyNames: { enum: ['primary', enumeratedLabel] } },
+    patterned: { type: 'object', additionalProperties: { type: 'string' }, propertyNames: { pattern } },
+    plain: { type: 'object', additionalProperties: { type: 'string' } },
+  } } } };
+  const x = await editor(t, policy, schema);
+  const dialog = () => x.root.querySelector('#cfg-dialog');
+
+  await x.action('map-add', { pointer: '/sources/choices' });
+  assert.equal(dialog().open, true);
+  assert.equal(dialog().getAttribute('aria-labelledby'), 'cfg-dialog-title');
+  assert.equal(dialog().querySelector('#cfg-dialog-title').textContent, 'Add named configuration entry');
+  const select = dialog().querySelector('select[name="key"]');
+  assert.deepEqual(select.options.map(option => option.textContent), ['primary', enumeratedLabel]);
+  select.value = enumeratedLabel;
+  await x.action('close');
+  assert.equal(dialog().open, false);
+
+  await x.action('map-add', { pointer: '/sources/patterned' });
+  const patterned = dialog().querySelector('input[name="key"]');
+  assert.equal(patterned.getAttribute('pattern'), pattern);
+  patterned.value = 'tentative-label';
+  await x.action('close');
+
+  await x.action('map-add', { pointer: '/sources/plain' });
+  const plain = dialog().querySelector('input[name="key"]');
+  assert.equal(plain.value, '');
+  assert.equal(plain.getAttribute('pattern'), null);
+  assert.equal(plain.getAttribute('maxlength'), '100');
+  assert.equal(plain.hasAttribute('required'), true);
+  await x.action('close');
+  assert.equal(dialog().open, false);
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+});
+
+test('a schema loaded after leaving the editor is used when the retained draft is reopened', async t => {
+  const x = browser(t, { hash: '#/configuration' });
+  const root = x.document.querySelector('#app');
+  const policy = { sources: { caption: 'Saved caption' } };
+  const draft = { sources: { caption: 'Retained editor caption' } };
+  const state = { policy, nativeEditor: { original: structuredClone(policy), document: draft } };
+  const before = structuredClone(state);
+  const hooks = {
+    changed: () => assert.fail('schema navigation must not edit the draft'),
+    save: () => assert.fail('schema navigation must not save the draft'),
+  };
+  let complete;
+  const requests = [];
+  globalThis.fetch = path => {
+    requests.push(path);
+    assert.equal(requests.length, 1);
+    assert.equal(path, '/local/policy-schema.json');
+    return new Promise(resolve => { complete = resolve; });
+  };
+  const { configuration } = await import(`./local/configuration.js?leave-successful-schema=${++sequence}`);
+  const initial = configuration(root, state, hooks);
+  assert.match(root.querySelector('[role="status"]').textContent, /Loading the bundled local schema/);
+  x.location.hash = '#/workbench';
+  root.innerHTML = '<main><h1>Current workbench</h1></main>';
+  const workbench = root.querySelector('main');
+  complete({ ok: true, json: async () => ({ properties: { sources: { type: 'object' } } }) });
+  await initial;
+  assert.equal(root.querySelector('main'), workbench);
+  assert.deepEqual(state, before);
+
+  x.location.hash = '#/configuration';
+  await configuration(root, state, hooks);
+  assert.equal(root.querySelector('input[data-pointer="/sources/caption"]').value, 'Retained editor caption');
+  assert.deepEqual(requests, ['/local/policy-schema.json']);
+  assert.deepEqual(state, before);
+  assert.deepEqual(x.writes, []);
+});

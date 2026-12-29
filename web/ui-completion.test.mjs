@@ -38,6 +38,9 @@ test('all genuine local routes render the declared synthetic boundary and delega
 
 test('local overview and variables links reopen the same workbench and saved context', t => {
   const x = fixture(t);
+  x.route('landing');
+  assert.equal(x.node('main.demo-entry a.primary').getAttribute('href'), '#/workbench');
+  assert.match(x.node('main.demo-entry .hint').textContent, /No login\. No configuration upload/);
   x.route('environments');
   const alternate = x.observed.state.collections.environments.rows.find(row => row.name !== x.observed.state.context);
   assert.ok(alternate);
@@ -193,7 +196,56 @@ test('the numeric metadata editor displays bounds and discards an unsaved change
   assert.deepEqual(x.writes, []);
 });
 
-test('the window editor refuses a reversed local preview window and preserves the draft', async t => {
+test('the local preview preserves zero for numeric metadata', async t => {
+  const entry = {
+    id: 'owned-cli-age', name: 'CLI', scope: 'Local preview', freshness: 12, required: 'optional', status: 'demo',
+  };
+  const other = { ...entry, id: 'owned-sdk-age', name: 'Go SDK' };
+  const x = fixture(t, 'local', { configure(model) { model.collections.integrations.rows = [entry, other]; } });
+  const before = structuredClone(x.observed.state);
+  x.route('integrations');
+  x.action('edit', '[data-id="owned-cli-age"]');
+  const name = x.node('#record-form [name="name"]');
+  name.value = other.name;
+  x.node('#record-form [name="freshness"]').value = '0';
+  x.submit('#record-form');
+  await x.drain();
+  assert.equal(x.node('#form-error').textContent, 'A record with that name already exists in this context.');
+  assert.equal(x.node('#record-form [name="freshness"]').value, '0');
+  assert.deepEqual(x.writes, []);
+
+  name.value = entry.name;
+  x.submit('#record-form');
+  await x.drain();
+  assert.equal(x.node('#editor').open, false);
+  assert.deepEqual(x.saved().collections.integrations.rows, [{ ...entry, freshness: 0 }, other]);
+  assert.deepEqual(x.saved().policy, before.policy);
+  assert.equal(x.saved().generation, before.generation);
+  x.action('edit', '[data-id="owned-cli-age"]');
+  assert.equal(x.node('#record-form [name="freshness"]').value, '0');
+});
+
+test('the read-only client signal opens a details view without edit controls', t => {
+  const x = fixture(t);
+  const before = structuredClone(x.observed.state);
+  x.route('telemetry');
+  x.action('inspect', '[data-id="signal-1"]');
+
+  const editor = x.node('#editor');
+  assert.equal(editor.open, true);
+  assert.equal(editor.querySelector('h2').textContent, 'Complete generations');
+  assert.deepEqual([...editor.querySelectorAll('.details dd')].map(node => node.textContent), [
+    'signal-1', 'Complete generations', '1', 'synthetic',
+  ]);
+  assert.equal(editor.querySelector('form'), null);
+  assert.equal(editor.querySelector('[data-action="edit"]'), null);
+  x.action('close-dialog');
+  assert.equal(editor.open, false);
+  assert.deepEqual(x.observed.state, before);
+  assert.deepEqual(x.writes, []);
+});
+
+test('the window editor refuses invalid preview deadlines and preserves the draft', async t => {
   const x = fixture(t);
   const saved = structuredClone(x.observed.state);
   x.route('windows');
@@ -213,6 +265,17 @@ test('the window editor refuses a reversed local preview window and preserves th
   assert.equal(x.node('#editor').open, true);
   assert.equal(start.value, '2027-01-01T12:00');
   assert.equal(end.value, '2027-01-01T11:00');
+  assert.deepEqual(x.observed.state, saved);
+  assert.deepEqual(x.writes, []);
+
+  // HTML permits extended years beyond the range representable by Date.
+  end.value = '999999-01-01T00:00';
+  x.submit('#record-form');
+  await x.drain();
+  assert.equal(message.textContent, 'A finite valid deadline is required.');
+  assert.equal(x.node('#editor').open, true);
+  assert.equal(start.value, '2027-01-01T12:00');
+  assert.equal(end.value, '999999-01-01T00:00');
   assert.deepEqual(x.observed.state, saved);
   assert.deepEqual(x.writes, []);
 });
@@ -669,6 +732,19 @@ test('local configuration and workbench delegated callbacks retain safe draft li
   x.observed.hooks.changed(false);
   x.observed.hooks.reset();
   assert.equal(x.location.hash, '#/settings');
+});
+
+test('the unconnected preview landing outlines the demo without a login form', t => {
+  const x = fixture(t, 'remote', { hash: '#/landing' });
+  const content = x.node('.landing main');
+  assert.deepEqual([...content.querySelectorAll('.flow h2')].map(node => node.textContent), [
+    'Your providers', 'Your local policy', 'Your approved apps',
+  ]);
+  assert.equal(content.querySelector('.cta').getAttribute('href'), '#/overview');
+  assert.equal(x.node('footer a').getAttribute('href'), '#/settings');
+  assert.match(x.node('footer').textContent, /No backend connected/);
+  assert.equal(content.querySelector('form'), null);
+  assert.deepEqual(x.writes, []);
 });
 
 test('remote landing and synthetic variable validation preserve the declared presentation and bounded refusals', async t => {

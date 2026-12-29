@@ -5,9 +5,10 @@ import { browser } from '../../web/coverage-dom-fixture.test.mjs';
 
 let sequence = 0;
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
-async function fixture(t, { reduced = false, failImages = false, sparse = false, malformedVariants = false, fontsAvailable = true } = {}) {
+async function fixture(t, { reduced = false, failImages = false, sparse = false, malformedVariants = false, fontsAvailable = true, omitConnections = false } = {}) {
   const html = sparse ? '<section class="journey"><div class="ecosystem"></div></section>' : await readFile(new URL('./index.html', import.meta.url), 'utf8');
   const x = browser(t, { html }); const root = x.document.documentElement; root.lang = 'en'; root.dataset.reducedMotion = String(reduced);
+  if (omitConnections) x.document.querySelector('.journey-connections').remove();
   if (!fontsAvailable) delete x.document.fonts;
   if (failImages) x.document.imageFailures.add('*');
   const ecosystem = x.document.querySelector('.ecosystem'); ecosystem.rect = rect(0, 0, 1000, 600);
@@ -73,6 +74,43 @@ test('reduced motion renders a complete static story and switching back preserve
   await x.frame(100); await x.frame(1500); x.root.dataset.reducedMotion = 'true'; x.event(x.window, 'appearance:reduced-motion'); await x.drain(); assert.equal(x.root.dataset.playing, 'false');
 });
 
+test('reducing motion stops an already queued frame while static icons load', async t => {
+  const x = await fixture(t);
+  x.visibility(true);
+  await x.frame(32);
+  await x.frame(96);
+  const story = x.document.querySelector('#session-story');
+  const marker = x.document.querySelectorAll('.flow-marker').find(item => item.style.display === '');
+  const position = marker.getAttribute('transform');
+  const session = story.dataset.session;
+  const step = story.dataset.step;
+  assert.match(position, /^translate\(/);
+  assert.equal(x.frames.size, 1);
+
+  const pending = [];
+  const SyntheticImage = globalThis.Image;
+  globalThis.Image = class extends SyntheticImage {
+    set src(value) { pending.push(() => { super.src = value; }); }
+  };
+  x.root.dataset.reducedMotion = 'true';
+  x.event(x.window, 'appearance:reduced-motion');
+  assert.ok(pending.length > 0);
+
+  await x.frame(20000);
+  assert.equal(x.frames.size, 0);
+  assert.equal(story.dataset.session, session);
+  assert.equal(story.dataset.step, step);
+  assert.equal(marker.getAttribute('transform'), position);
+  assert.equal(x.document.querySelector('.journey').classList.contains('is-delivered'), false);
+
+  for (const load of pending) load();
+  await x.drain();
+  assert.equal(x.root.dataset.playing, 'false');
+  assert.equal(x.frames.size, 0);
+  assert.equal(marker.style.display, 'none');
+  assert.equal(x.document.querySelector('.journey').classList.contains('is-delivered'), true);
+});
+
 test('resizing, language and font events reserve only owned measurement nodes and refresh finite paths', async t => {
   const x = await fixture(t); const count = x.document.querySelectorAll('#session-story').length;
   x.ecosystem.rect = rect(0, 0, 800, 900); x.event(x.window, 'resize'); await x.frame(100);
@@ -125,6 +163,20 @@ test('optional absent presentation nodes do not invent a provider action or requ
   const x = await fixture(t, { sparse: true, reduced: true });
   assert.equal(x.root.dataset.layoutReady, 'true'); assert.equal(x.root.dataset.playing, 'false');
   assert.equal(x.document.querySelector('.flow-marker'), null); assert.equal(x.sources.length, 0);
+});
+
+test('the static story remains readable when its connection graphic is missing', async t => {
+  const x = await fixture(t, { reduced: true, omitConnections: true });
+  const story = x.document.querySelector('#session-story');
+  assert.equal(x.document.querySelector('.journey-connections'), null);
+  assert.equal(x.document.querySelector('.flow-marker'), null);
+  assert.equal(x.root.dataset.layoutReady, 'true');
+  assert.equal(x.document.querySelector('.journey').getAttribute('aria-busy'), 'false');
+  assert.equal(story.getAttribute('aria-hidden'), null);
+  assert.match(story.style.height, /^\d+px$/);
+  const clauses = story.querySelectorAll('.story-clause');
+  assert.ok(clauses.length > 0);
+  assert.ok(clauses.every(clause => clause.dataset.state === 'complete'));
 });
 
 test('a static landing scene remains ready when the browser has no Fonts API', async t => {

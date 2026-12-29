@@ -164,7 +164,7 @@ export async function configuration(root, state, hooks) {
     const f = shape(s, schema);
     if (Object.hasOwn(f, 'const')) return clone(f.const);
     if (f.enum) return clone(f.enum[0]);
-    if (f.type === 'object' || Object.keys(f.properties || {}).length) return {};
+    if (f.type === 'object' || Object.keys(f.properties).length) return {};
     if (f.type === 'array') return [];
     if (f.type === 'boolean') return false;
     if (f.type === 'integer' || f.type === 'number') return f.minimum ?? 0;
@@ -183,7 +183,7 @@ export async function configuration(root, state, hooks) {
     const typeChoice = !s.type && !s.enum && !Object.hasOwn(s, 'const') ? `<label class="cfg-type-label">Explicit value type<select data-change-type="${h(pointer)}">${['string', 'number', 'boolean', 'object', 'array', 'null'].map(type => `<option ${actual === type ? 'selected' : ''}>${type}</option>`).join('')}</select></label>` : s.type && s.type !== actual && !(s.type === 'integer' && actual === 'number') ? `<button type="button" class="quiet small-button" data-cfg="replace-null" data-pointer="${h(pointer)}">Use schema type</button>` : '';
     if (actual === 'object' || actual === 'array') {
       const entries = Object.entries(value);
-      const properties = s.properties || {};
+      const properties = s.properties;
       const missing = Object.keys(properties).filter(key => !Object.hasOwn(value, key));
       const matching = !search || pointer.toLowerCase().includes(search.toLowerCase()) || JSON.stringify(value).toLowerCase().includes(search.toLowerCase()) || missing.some(key => `${pointer}/${key}`.toLowerCase().includes(search.toLowerCase()));
       if (!matching) return '';

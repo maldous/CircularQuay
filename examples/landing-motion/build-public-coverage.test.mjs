@@ -34,3 +34,32 @@ test('public export and check mode bind a canonical alias to its pinned source b
   await writeFile(graph.canonical, 'export const canonical = changed;\n');
   await assert.rejects(buildPublic(graph, { check: true }), /Exported bytes differ for canonical.js/);
 });
+
+test('aliases sharing one public file use stable code-unit ordering in the upload manifest', async t => {
+  const graph = await fixture(t);
+  const hyphenAlias = '/guide-v1';
+  const underscoreAlias = '/guide_v1';
+  const file = 'owned.js';
+  graph.assets.delete('/coverage-900');
+  graph.assets.delete('/coverage-901');
+  graph.assets.set(underscoreAlias, file);
+  graph.assets.set(hyphenAlias, file);
+
+  await buildPublic(graph);
+  const manifestPath = path.join(graph.root, '.local/public-upload-manifest.json');
+  const initial = await readFile(manifestPath, 'utf8');
+  const manifest = JSON.parse(initial);
+  assert.equal(manifest.routeCount, 902);
+  assert.equal(manifest.fileCount, 2);
+  const exportedFile = manifest.files.find(entry => entry.file === file);
+  assert.deepEqual(exportedFile.routes.filter(route => route.startsWith('/guide')), [
+    hyphenAlias, underscoreAlias,
+  ]);
+  assert.deepEqual(manifest.routes.filter(({ route }) => route.startsWith('/guide')).map(({ file }) => file), [
+    file, file,
+  ]);
+
+  const reversed = new Map([...graph.assets].reverse());
+  assert.match(await buildPublic({ ...graph, assets: reversed }, { check: true }), /Verified 902 routes/);
+  assert.equal(await readFile(manifestPath, 'utf8'), initial);
+});
