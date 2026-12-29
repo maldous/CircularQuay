@@ -114,6 +114,28 @@ test('schema presentation retains base controls when a branch is encountered aga
   ]);
 });
 
+test('schema inventory distinguishes leaf controls from implicit groups and empty typed objects', () => {
+  const schema = {
+    properties: {
+      layout: { properties: { compact: { type: 'boolean' } } },
+      label: { type: 'string' },
+      metadata: { type: 'object' },
+      items: { type: 'array', items: { type: 'integer' } },
+      optionalValue: true,
+    },
+  };
+  assert.deepEqual(schemaInventory(schema).map(({ path, type, control }) => [path, type, control]), [
+    ['/', 'object/map', 'group + optional field/map controls'],
+    ['/layout', 'object/map', 'group + optional field/map controls'],
+    ['/layout/compact', 'boolean', 'boolean select'],
+    ['/label', 'string', 'text/path/reference input'],
+    ['/metadata', 'object', 'group + optional field/map controls'],
+    ['/items', 'array', 'list + typed item controls'],
+    ['/items/*', 'integer', 'numeric input'],
+    ['/optionalValue', 'unconstrained value', 'explicit type selector + typed value control'],
+  ]);
+});
+
 test('a truncated nested JSON list reports its missing separator or closing bracket', () => {
   const complete = '{"display":[{"caption":"First"},{"caption":"Second"}]}';
   const original = parseDocument(complete);

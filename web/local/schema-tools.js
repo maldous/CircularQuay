@@ -166,7 +166,7 @@ export function referenceErrors(document) {
 const ownEntry = (entries, name) => entries && Object.hasOwn(entries, name) ? entries[name] : undefined;
 
 function rewriteNamedEntry(entries, previousName, nextName, value) {
-  const rewritten = Object.entries(entries || []).filter(([name]) => name !== previousName && name !== nextName);
+  const rewritten = Object.entries(entries).filter(([name]) => name !== previousName && name !== nextName);
   if (nextName !== null) rewritten.push([nextName, value]);
   return Object.fromEntries(rewritten);
 }
@@ -224,8 +224,9 @@ export function schemaInventory(schema) {
     const s = shape(node, schema);
     if (ancestors.has(node)) return;
     ancestors = new Set(ancestors).add(node);
-    paths.push({ path: path || '/', type: s.enum ? 'enum select' : s.type || (Object.keys(s.properties || {}).length ? 'object/map' : 'unconstrained value'), control: s.type === 'array' ? 'list + typed item controls' : s.type === 'object' || Object.keys(s.properties || {}).length ? 'group + optional field/map controls' : s.enum || Object.hasOwn(s, 'const') ? 'select' : s.type === 'boolean' ? 'boolean select' : s.type === 'integer' || s.type === 'number' ? 'numeric input' : !s.type ? 'explicit type selector + typed value control' : 'text/path/reference input', route: '#/configuration' });
-    for (const [key, child] of Object.entries(s.properties || {})) visit(child, `${path}/${key}`, ancestors);
+    const properties = Object.entries(s.properties);
+    paths.push({ path: path || '/', type: s.enum ? 'enum select' : s.type || (properties.length ? 'object/map' : 'unconstrained value'), control: s.type === 'array' ? 'list + typed item controls' : s.type === 'object' || properties.length ? 'group + optional field/map controls' : s.enum || Object.hasOwn(s, 'const') ? 'select' : s.type === 'boolean' ? 'boolean select' : s.type === 'integer' || s.type === 'number' ? 'numeric input' : !s.type ? 'explicit type selector + typed value control' : 'text/path/reference input', route: '#/configuration' });
+    for (const [key, child] of properties) visit(child, `${path}/${key}`, ancestors);
     if (s.items) visit(s.items, `${path}/*`, ancestors);
     if (s.additionalProperties && typeof s.additionalProperties === 'object') visit(s.additionalProperties, `${path}/{id}`, ancestors);
   }
