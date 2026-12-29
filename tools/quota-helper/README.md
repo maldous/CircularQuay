@@ -11,7 +11,7 @@ the existing quota provider.
 ## Local qualification
 
 On Linux with a C17 compiler, Linux UAPI headers defining `SYS_quotactl_fd`,
-a linker supporting `--wrap`, Make and Python 3.11 or newer, run as a normal
+a C library providing `close_range`, a linker supporting `--wrap`, Make and Python 3.11 or newer, run as a normal
 unprivileged user in this directory.
 
 ```sh
@@ -34,6 +34,7 @@ The direct parent creates a private Linux `AF_UNIX` `SOCK_SEQPACKET` socketpair
 and retains its endpoint. Start the authenticated binary with no arguments,
 an empty environment and no unrelated inherited descriptors. Reserve descriptor
 3 for the verified executable handle and pass the connected endpoint as 4.
+The helper closes descriptor 3 and all descriptors above 4 before reading.
 The parent must bound execution time, reap the child and verify its exit status.
 The helper has a five-second alarm. It accepts one packet and exits. There is
 no socket pathname, listener, background process or protocol negotiation.

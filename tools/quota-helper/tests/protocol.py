@@ -3,6 +3,7 @@ import array
 import contextlib
 import os
 from pathlib import Path
+import select
 import signal
 import socket
 import struct
@@ -93,6 +94,33 @@ class NativeProtocol(unittest.TestCase):
         for fixture in ("not-accounted", "not-enforced"):
             with self.subTest(fixture=fixture):
                 self.assertEqual(self.exchange(fixture), failure(2))
+
+    def test_only_protocol_descriptor_survives_before_receive(self):
+        binary = str(BUILD / "cq-quota-helper")
+        client, server = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with client, server:
+            reader, writer = os.pipe()
+            with os.fdopen(reader, "rb") as probe:
+                try:
+                    actions = [(os.POSIX_SPAWN_DUP2, server.fileno(), 4),
+                               (os.POSIX_SPAWN_DUP2, writer, 3),
+                               (os.POSIX_SPAWN_DUP2, writer, 101)]
+                    pid = os.posix_spawn(binary, [binary], {}, file_actions=actions)
+                finally:
+                    os.close(writer)
+                server.close()
+                try:
+                    # EOF requires both inherited writers to close before the request.
+                    self.assertTrue(select.select([probe], [], [], 3)[0])
+                    self.assertEqual(probe.read(1), b"")
+                    rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [self.directory]))]
+                    client.sendmsg([REQUEST], rights)
+                    client.settimeout(7)
+                    self.assertEqual(len(client.recv(37)), 36)
+                finally:
+                    client.close()
+                    _, status = os.waitpid(pid, 0)
+                self.assertEqual(os.waitstatus_to_exitcode(status), 0)
 
     def test_watchdog_resets_ignored_and_blocked_alarm(self):
         binary = str(BUILD / "cq-quota-helper")

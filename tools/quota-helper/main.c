@@ -1,5 +1,6 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "quota.h"
+#include <limits.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -20,6 +21,10 @@ int main(int argc, char **argv)
 {
     (void)argv;
     if (argc != 1 || arm_watchdog() != 0)
+        return 1;
+    // Keep only standard streams and the private protocol channel.
+    // The executable handle is no longer needed once the image is running.
+    if (close_range(3, 3, 0) != 0 || close_range(5, UINT_MAX, 0) != 0)
         return 1;
     return serve_once(4);
 }
