@@ -36,6 +36,8 @@ test('blocked preferences and optional absent appearance controls remain safe wh
 test('actual account preview enables owned controls but submits no identity or account request', async t => {
   const x = browser(t, { html: '<fieldset class="provider-grid" disabled><button class="provider-choice" data-provider="Fabricated">Provider</button></fieldset><button data-mode="create" data-i18n-login="createMode"></button><button data-mode="reset" data-i18n-login="resetMode"></button><form id="account-form"><fieldset disabled><input id="email"><button id="account-submit"></button></fieldset></form><p id="provider-status"></p><p id="account-status"></p>' });
   x.document.readyState = 'loading'; await load('login.js'); x.event(x.document, 'DOMContentLoaded'); assert.equal(x.document.querySelector('.provider-grid').disabled, false);
+  x.event(x.window, 'localechange');
+  assert.equal(x.document.querySelector('#provider-status').textContent, '');
   x.document.querySelector('.provider-choice').click(); assert.match(x.document.querySelector('#provider-status').textContent, /Fabricated.*not connected/);
   const email = x.document.querySelector('#email'); email.valid = false; x.event(x.document.querySelector('#account-form'), 'submit'); assert.equal(email.validityReported, true); assert.equal(x.document.querySelector('#account-status').textContent, '');
   email.valid = true; x.event(x.document.querySelector('#account-form'), 'submit'); assert.match(x.document.querySelector('#account-status').textContent, /Account creation/);

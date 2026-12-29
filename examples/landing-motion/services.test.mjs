@@ -38,6 +38,24 @@ test('unqualified or unsuitable surfaces fail closed', () => {
   assert.deepEqual(events, []);
 });
 
+test('a public service requires both a project identifier and a release', () => {
+  assert.equal(normaliseBrowserServiceConfig(qualifiedSentry).services.sentry.configured, true);
+  for (const field of ['projectId', 'release']) {
+    const candidate = structuredClone(qualifiedSentry);
+    delete candidate.services.sentry.config[field];
+    const service = normaliseBrowserServiceConfig(candidate).services.sentry;
+    assert.equal(service.config, null, field);
+    assert.equal(service.configured, false, field);
+  }
+});
+
+test('consent without a purpose leaves the preview inactive', () => {
+  const api = initialiseBrowserServices({ surface: 'public-landing', config: qualifiedSentry });
+  assert.equal(api.setConsent({ granted: true }), false);
+  assert.deepEqual(api.status().active, []);
+  api.dispose();
+});
+
 test('configured state alone is not a verified service capability', () => {
   const events = [];
   const config = structuredClone(qualifiedSentry);

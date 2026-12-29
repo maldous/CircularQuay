@@ -409,3 +409,19 @@ test('a touch that starts at the top cannot redirect after the reader scrolls aw
   view.event(view.document, 'wheel', { target, deltaY: -90, deltaX: 0 });
   assert.deepEqual(navigations, ['/explore']);
 });
+
+test('an already loaded account preview keeps the provider status blank on a language change', async t => {
+  const x = browser(t, { html: [
+    '<fieldset class="provider-grid" disabled></fieldset>',
+    '<form id="account-form"><fieldset disabled><input id="email"><button id="account-submit"></button></fieldset></form>',
+    '<p id="provider-status"></p><p id="account-status"></p>',
+  ].join('') });
+  x.document.readyState = 'complete';
+  await loadPageScript('login');
+  const email = x.document.querySelector('#email');
+  assert.equal(email.getAttribute('aria-label'), 'Email address');
+  x.document.documentElement.lang = 'ar';
+  x.event(x.window, 'localechange');
+  assert.match(email.getAttribute('aria-label'), /البريد/);
+  assert.equal(x.document.querySelector('#provider-status').textContent, '');
+});
