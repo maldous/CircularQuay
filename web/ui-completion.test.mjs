@@ -444,6 +444,95 @@ test('an unavailable guided schema leaves the form and accepted policy intact', 
   assert.equal(x.writes.length, writes);
 });
 
+test('a guided metadata draft recovers when the bundled schema becomes available again', async t => {
+  const { start: startUI } = await import('./ui.js?guided-schema-http-retry');
+  const savedPath = './synthetic-values.json';
+  const draftPath = './owned-draft.json';
+  const schema = { properties: {
+    sources: { properties: { demo: { properties: { path: { const: savedPath } } } } },
+  } };
+  let replacements = 0;
+  const x = fixture(t, 'local', { startUI, configure(model) {
+    model.policy = { version: 1, sources: { demo: { type: 'json', path: savedPath } } };
+    model.collections.sources.rows = model.collections.sources.rows.filter(row => row.id === 'source-1');
+    model.collections.workloads.rows = [];
+    model.replacePolicy = () => {
+      replacements++;
+      throw new Error('The schema-refused fixture must never replace the policy.');
+    };
+  } });
+  let requests = 0;
+  let schemaReads = 0;
+  let refusedSchemaReads = 0;
+  let failedSchemaReads = 0;
+  globalThis.fetch = async path => {
+    assert.equal(path, '/local/policy-schema.json');
+    requests++;
+    if (requests === 1) {
+      return { ok: false, json: async () => { refusedSchemaReads++; return schema; } };
+    }
+    if (requests === 2) {
+      return { ok: true, json: async () => {
+        failedSchemaReads++;
+        throw new Error('Synthetic schema decoding failure');
+      } };
+    }
+    return { ok: true, json: async () => { schemaReads++; return schema; } };
+  };
+  const state = x.observed.state;
+  const saved = structuredClone(state);
+  x.route('sources');
+  const edit = () => {
+    x.action('edit', '[data-id="source-1"]');
+    const location = x.node('#record-form [name="location"]');
+    location.value = draftPath;
+    return location;
+  };
+  const location = edit();
+  const feedback = x.node('#form-error');
+  const unavailable = 'The bundled policy schema could not be loaded. Guided changes were not saved.';
+
+  x.submit('#record-form');
+  await x.until(() => feedback.textContent);
+  assert.equal(feedback.textContent, unavailable);
+  assert.equal(requests, 1);
+  assert.equal(refusedSchemaReads, 0);
+  assert.equal(schemaReads, 0);
+  assert.equal(x.node('#editor').open, true);
+  assert.equal(location.value, draftPath);
+  assert.deepEqual(state, saved);
+  assert.deepEqual(x.writes, []);
+
+  x.submit('#record-form');
+  assert.equal(requests, 2);
+  await x.until(() => failedSchemaReads === 1);
+  assert.equal(feedback.textContent, unavailable);
+  assert.equal(location.value, draftPath);
+  assert.deepEqual(state, saved);
+  assert.deepEqual(x.writes, []);
+
+  const schemaRefusal = `Guided change was not saved: /sources/demo/path: must equal "${savedPath}"`;
+  x.submit('#record-form');
+  assert.equal(requests, 3);
+  await x.until(() => feedback.textContent === schemaRefusal);
+  assert.equal(x.node('#record-form [name="location"]'), location);
+  assert.equal(location.value, draftPath);
+
+  x.action('close-dialog');
+  const reopened = edit();
+  x.submit('#record-form');
+  await x.until(() => x.node('#form-error').textContent === schemaRefusal);
+  assert.equal(reopened.value, draftPath);
+  assert.equal(x.node('#editor').open, true);
+  assert.equal(requests, 3);
+  assert.equal(schemaReads, 1);
+  assert.equal(refusedSchemaReads, 0);
+  assert.equal(failedSchemaReads, 1);
+  assert.equal(replacements, 0);
+  assert.deepEqual(state, saved);
+  assert.deepEqual(x.writes, []);
+});
+
 test('stored invalid/blocked state remains memory-local while grant/profile/scope refusals preserve account records', async t => {
   const x = fixture(t, 'remote', { stored: { 'cq.preview.v1.remote': '{bad' }, blockedStorage: true }); assert.match(x.root.textContent, /storage is unavailable/); x.action('event');
   x.setStorageBlocked(false); x.route('account/profiles'); x.action('edit'); const profile = structuredClone(remoteModel.collections.profiles.rows[0]); x.node('#record-form [name=custody]').value = 'HSM'; x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /unavailable/); x.action('close-dialog');

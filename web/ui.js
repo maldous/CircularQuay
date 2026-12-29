@@ -15,6 +15,9 @@ function loadPolicySchema() {
   policySchemaPromise ||= fetch('/local/policy-schema.json').then(response => {
     if (!response.ok) throw new Error('Bundled policy schema is unavailable; guided policy changes were not saved.');
     return response.json();
+  }).catch(error => {
+    policySchemaPromise = undefined;
+    throw error;
   });
   return policySchemaPromise;
 }
