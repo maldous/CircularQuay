@@ -37,6 +37,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -243,12 +244,12 @@ def finish_probe(process, threads, streams):
     require(complete)
 
 
-def bounded_probe(argv, cwd, environment, stdout_limit, deadline=PROBE_DEADLINE):
+def bounded_probe(argv, cwd, environment, stdout_limit, deadline=PROBE_DEADLINE, *, stdin=subprocess.DEVNULL):
     integer(stdout_limit, 1, MAX_RAW)
     require(type(deadline) in {int, float} and 0 < deadline <= PROBE_DEADLINE)
     options = {'start_new_session': True} if os.name == 'posix' else {
         'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP}
-    process = subprocess.Popen(argv, cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
+    process = subprocess.Popen(argv, cwd=cwd, env=environment, stdin=stdin,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, **options)
     overflow = threading.Event()
     states = [{'bytes': 0, 'parts': [], 'eof': False, 'error': False} for _ in range(2)]
@@ -263,17 +264,27 @@ def bounded_probe(argv, cwd, environment, stdout_limit, deadline=PROBE_DEADLINE)
         # Reap on success or refusal; no partial output or diagnostics escape.
         finish_probe(process, threads, streams)
 
-def command(argv, cwd, limit=MAX_METADATA):
+def command(argv, cwd, limit=MAX_METADATA, *, stdin=subprocess.DEVNULL):
     environment = dict(os.environ)
     environment.update(GIT_OPTIONAL_LOCKS='0', GIT_TERMINAL_PROMPT='0',
                        GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
     environment.pop('NODE_OPTIONS', None)
     environment.pop('NODE_V8_COVERAGE', None)
-    return bounded_probe(argv, cwd, environment, limit)
+    return bounded_probe(argv, cwd, environment, limit, stdin=stdin)
 
 
-def git(root, *arguments):
-    return command(['git', '-c', 'core.fsmonitor=false', '-C', str(root), *arguments], root, MAX_RAW)
+def git(root, *arguments, stdin=subprocess.DEVNULL, limit=MAX_RAW):
+    return command(['git', '-c', 'core.fsmonitor=false', '-C', str(root), *arguments], root, limit, stdin=stdin)
+
+
+def git_blob(root, data):
+    # Bind the bytes from the protected read to Git's native blob identity.
+    # Input is an owned open file so the probe keeps its bounded pipe reads.
+    with tempfile.TemporaryFile(mode='w+b') as source:
+        source.write(data)
+        source.seek(0)
+        result = git(root, 'hash-object', '--stdin', '--no-filters', stdin=source, limit=64)
+    return hexadecimal(result.decode('ascii').strip(), 40)
 
 
 def eligible(path):
@@ -316,7 +327,7 @@ def inventory(root, *, report_phase=ignore_begin_phase):
         report_phase('tracked-source-read')
         data = private_read(root / path, MAX_SOURCE)
         report_phase('tracked-source-blob')
-        require(hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest().encode() == blob)
+        require(git_blob(root, data).encode('ascii') == blob)
         report_phase('tracked-source-geometry')
         text = data.decode('utf-8')
         starts, ends, offset = source_geometry(text)
@@ -348,7 +359,7 @@ def source_identity(root, expected, *, report_phase=ignore_begin_phase):
                         ('implementation_sha256', '.github/scripts/browser_coverage.py')]:
         data = private_read(root / name, MAX_SOURCE)
         blob = git(root, 'rev-parse', 'HEAD:' + name).decode().strip()
-        require(hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest() == blob)
+        require(git_blob(root, data) == blob)
         value[field] = digest(data)
     return value, files
 

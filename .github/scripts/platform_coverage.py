@@ -195,12 +195,12 @@ def child_environment():
     return value
 
 
-def git(source, *arguments):
+def git(source, *arguments, input_bytes=None):
     environment = child_environment()
     environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                        GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1")
     result = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull,
-                             "-C", str(source), *arguments], env=environment, check=False,
+                             "-C", str(source), *arguments], env=environment, check=False, input=input_bytes,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
     require(result.returncode == 0 and not result.stderr and len(result.stdout) <= 4 << 20)
     return result.stdout

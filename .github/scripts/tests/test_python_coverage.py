@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import hashlib
 import importlib.util
 import io
 import json
@@ -12,6 +11,7 @@ import runpy
 import sys
 from pathlib import Path
 import stat
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -248,16 +248,33 @@ class ProducerContract(unittest.TestCase):
         self.assertFalse(metadata["production_qualified"])
 
     def test_source_state_binds_raw_tracked_source_and_declared_lock_bytes(self):
+        source_bytes = b"owned-public-source\n"
         for name in P.BINDINGS:
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"owned-public-source\n")
-        blob = hashlib.sha1(b"blob 20\0owned-public-source\n").hexdigest()
-        with mock.patch.object(P.PC, "source_identity", return_value=(SOURCE["identity"], set())), mock.patch.object(P.PC, "git", return_value=(blob + "\n").encode()):
+            path.write_bytes(source_bytes)
+        blob = "a" * 40
+        with mock.patch.object(P.PC, "source_identity", return_value=(SOURCE["identity"], set())), \
+             mock.patch.object(P.PC, "git", return_value=(blob + "\n").encode()) as git:
             state = P.source_state(self.source, COMMIT)
+            for target in P.TARGETS:
+                git.assert_any_call(self.source, "rev-parse", "HEAD:" + target)
+            git.assert_any_call(self.source, "hash-object", "--stdin", "--no-filters", input_bytes=source_bytes)
+            git.side_effect = [(blob + "\n").encode(), ("b" * 40 + "\n").encode()]
+            with self.assertRaises(ValueError):
+                P.source_state(self.source, COMMIT)
         self.assertEqual(state["platform_blob"], blob)
         self.assertEqual(state["module_blobs"], {target: blob for target in P.TARGETS})
-        self.assertEqual(state["bindings"], {name: P.PC.digest(b"owned-public-source\n") for name in P.BINDINGS})
+        self.assertEqual(state["bindings"], {name: P.PC.digest(source_bytes) for name in P.BINDINGS})
+
+    def test_timed_out_git_probe_retains_only_the_fixed_refusal(self):
+        with mock.patch.object(P.PC, "source_identity", side_effect=subprocess.TimeoutExpired(["git"], 30)), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            result = P.main(["begin", "--source", str(self.source), "--expected-commit", COMMIT,
+                             "--output", str(self.output)])
+        self.assertEqual(result, 2)
+        self.assertEqual(output.getvalue(), "native-python-coverage-refused\n")
+        self.assertFalse(self.output.exists())
 
     def test_tool_identity_hashes_owned_files_and_records_actual_platform(self):
         binary, module = self.root / "python", self.root / "coverage.py"

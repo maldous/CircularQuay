@@ -1,7 +1,6 @@
 """Offline owned-input oracles. No Node/Git/test-suite/provider command executes; capture oracles use only owned Python children."""
 import contextlib
 import copy
-import hashlib
 import importlib.util
 import io
 import os
@@ -652,17 +651,21 @@ class CompleteBoundaryContracts(unittest.TestCase):
 
     def test_inventory_holds_exact_git_blob_bytes_and_utf16_source_offsets(self):
         data = 'x😀\ny\n'.encode()
-        blob = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+        blob = 'b' * 40
         listing = f'100644 blob {blob}\tweb/owned.js\0'.encode()
         with mock.patch.object(P, 'git', return_value=listing + b'100644 blob ' + b'0'*40 + b'\tREADME.md\0'), \
+             mock.patch.object(P, 'git_blob', return_value=blob) as measure, \
              mock.patch.object(P, 'private_read', return_value=data) as read:
             files = P.inventory(Path('/owned'))
             read.assert_called_once_with(Path('/owned/web/owned.js'), P.MAX_SOURCE)
+            measure.assert_called_once_with(Path('/owned'), data)
         self.assertEqual(files['web/owned.js']['units'], 6)
         self.assertEqual(files['web/owned.js']['sha256'], P.digest(data))
         self.assertNotIn('starts', P.public_inventory(files)['web/owned.js'])
         for changed in (listing.replace(b'100644', b'120000'), listing.replace(blob.encode(), b'0' * 40)):
-            with mock.patch.object(P, 'git', return_value=changed), mock.patch.object(P, 'private_read', return_value=data), self.assertRaises(P.InvalidEvidence):
+            with mock.patch.object(P, 'git', return_value=changed), \
+                 mock.patch.object(P, 'git_blob', return_value=blob), \
+                 mock.patch.object(P, 'private_read', return_value=data), self.assertRaises(P.InvalidEvidence):
                 P.inventory(Path('/owned'))
         for name in ('web/owned.test.mjs', 'examples/landing-motion/.local/worker-routes.mjs', 'owned.py'):
             self.assertFalse(P.eligible(name))
@@ -673,7 +676,24 @@ class CompleteBoundaryContracts(unittest.TestCase):
         with mock.patch.object(P, 'command', return_value=b'head') as command:
             self.assertEqual(P.git(root, 'rev-parse', 'HEAD'), b'head')
         command.assert_called_once_with(['git', '-c', 'core.fsmonitor=false', '-C', str(root),
-                                         'rev-parse', 'HEAD'], root, P.MAX_RAW)
+                                         'rev-parse', 'HEAD'], root, P.MAX_RAW, stdin=P.subprocess.DEVNULL)
+
+    def test_git_blob_submits_the_protected_bytes_and_requires_a_full_id(self):
+        data = b'owned\r\nsource\0'
+        blob = 'c' * 40
+        root = Path('/owned')
+
+        def read_input(path, *arguments, stdin, limit):
+            self.assertEqual(path, root)
+            self.assertEqual(arguments, ('hash-object', '--stdin', '--no-filters'))
+            self.assertEqual(limit, 64)
+            self.assertEqual(stdin.read(), data)
+            return blob.encode('ascii') + b'\n'
+
+        with mock.patch.object(P, 'git', side_effect=read_input):
+            self.assertEqual(P.git_blob(root, data), blob)
+        with mock.patch.object(P, 'git', return_value=b'not a blob\n'), self.assertRaises(P.InvalidEvidence):
+            P.git_blob(root, data)
 
     def test_source_identity_is_clean_actual_commit_tree_and_exact_package_helper_bytes(self):
         with tempfile.TemporaryDirectory() as name:
@@ -683,9 +703,10 @@ class CompleteBoundaryContracts(unittest.TestCase):
                 if args == ('rev-parse', 'HEAD'): return COMMIT.encode() + b'\n'
                 if args == ('rev-parse', 'HEAD^{tree}'): return TREE.encode() + b'\n'
                 if args[0] == 'status': return b''
-                value = package if args[1].endswith('package.json') else helper
-                return hashlib.sha1(b'blob ' + str(len(value)).encode() + b'\0' + value).hexdigest().encode()
-            with mock.patch.object(P, 'git', side_effect=git), mock.patch.object(P, 'inventory', return_value=FILES), mock.patch.object(P, 'private_read', side_effect=read):
+                return ('d' * 40 if args[1].endswith('package.json') else 'e' * 40).encode()
+            with mock.patch.object(P, 'git', side_effect=git), \
+                 mock.patch.object(P, 'git_blob', side_effect=lambda _, data: 'd' * 40 if data == package else 'e' * 40), \
+                 mock.patch.object(P, 'inventory', return_value=FILES), mock.patch.object(P, 'private_read', side_effect=read):
                 value, files = P.source_identity(root, COMMIT)
                 self.assertEqual(value['package_sha256'], P.digest(package)); self.assertEqual(files, FILES)
                 with self.assertRaises(P.InvalidEvidence): P.source_identity(root, '0' * 40)

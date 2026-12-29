@@ -381,10 +381,11 @@ class SourceAndPinsContracts(OwnedCase):
     def test_only_the_api_client_receives_token_before_every_actual_probe_environment(self):
         probes, clients = [], []
         credential = "owned-synthetic-actions-token"
-        def bounded(argv, cwd, environment, _limit):
+        def bounded(argv, cwd, environment, _limit, *, stdin):
             self.assertEqual(argv[0], "git")
             self.assertEqual(cwd, self.source)
             self.assertNotIn("GITHUB_TOKEN", environment)
+            self.assertEqual(stdin, I.BC.subprocess.DEVNULL)
             probes.append(environment.copy())
             return b"owned-probe"
         def source(root, _expected):

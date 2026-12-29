@@ -9,13 +9,13 @@ Raw Linux evidence and original job outcomes are never rewritten or promoted.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib.util
 import io
 import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -152,7 +152,8 @@ def source_state(source, expected):
         blob = PC.git(source, "rev-parse", "HEAD:" + target).decode("ascii").strip()
         PC.hex_value(blob, 40)
         data = raw[target]
-        require(hashlib.sha1(("blob " + str(len(data)) + "\0").encode() + data).hexdigest() == blob)
+        measured = PC.git(source, "hash-object", "--stdin", "--no-filters", input_bytes=data)
+        require(measured.decode("ascii").strip() == blob)
         blobs[target] = blob
     return {"identity": identity, "bindings": bindings, "platform_blob": blobs[TARGET], "module_blobs": blobs}
 
@@ -595,7 +596,7 @@ def main(argv=None):
             return 0
         return api_command(args)
     except (ValueError, OSError, KeyError, TypeError, AttributeError, RecursionError,
-            ET.ParseError, zipfile.BadZipFile, EOFError, RuntimeError, zlib.error):
+            ET.ParseError, zipfile.BadZipFile, EOFError, RuntimeError, zlib.error, subprocess.TimeoutExpired):
         print("native-python-coverage-refused")
         return 2
 
