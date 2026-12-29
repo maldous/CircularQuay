@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/maldous/CircularQuay/internal/fault"
 	"github.com/maldous/CircularQuay/internal/platform"
@@ -61,6 +62,8 @@ func runNativeGit(ctx context.Context, program string, environment, arguments []
 	// above; arguments are constructed by this package from validated policy,
 	// fixed Git subcommands and fixed ref names before reaching this boundary.
 	command := exec.CommandContext(ctx, program, arguments...)
+	// A helper can outlive Git while holding its stdout pipe open.
+	command.WaitDelay = time.Second
 	command.Env = environment
 	command.Stderr = io.Discard
 	command.Stdout = output

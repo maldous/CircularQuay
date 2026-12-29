@@ -336,6 +336,7 @@ func runSOPSWithOperations(ctx context.Context, executable string, args []string
 
 func executeSOPSCommand(ctx context.Context, command sopsCommand) error {
 	cmd := exec.CommandContext(ctx, command.executable, command.arguments...)
+	cmd.WaitDelay = providerPipeDrainLimit
 	cmd.Env, cmd.Stdin, cmd.Dir = command.environment, bytes.NewReader(command.input), command.home
 	cmd.Stdout, cmd.Stderr = command.output, io.Discard
 	return cmd.Run()

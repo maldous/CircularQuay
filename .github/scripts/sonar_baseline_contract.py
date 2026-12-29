@@ -15,6 +15,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REVISION = "4a9aae67eedfd161c4b23ecf6db1c767421447c3"
@@ -81,12 +82,14 @@ def save(path: str, value: dict) -> None:
 
 def git(root: str, *arguments: str, data: bytes | None = None) -> bytes:
     closure = {"PATH": os.environ.get("PATH", os.defpath), "HOME": os.environ["HOME"],
-               "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "LANG": "C.UTF-8",
+               "LANG": "C.UTF-8",
                "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"}
-    result = subprocess.run(
-        ["git", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C", root, *arguments],
-        input=data, env=closure, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=False,
-    )
+    with tempfile.TemporaryDirectory(prefix="cq-sonar-git-") as scratch:
+        closure["TMPDIR"] = scratch
+        result = subprocess.run(
+            ["git", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C", root, *arguments],
+            input=data, env=closure, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=False,
+        )
     require(result.returncode == 0 and len(result.stdout) <= 4 << 20)
     return result.stdout
 

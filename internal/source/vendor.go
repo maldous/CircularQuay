@@ -17,6 +17,9 @@ import (
 	"github.com/maldous/CircularQuay/internal/transport"
 )
 
+// Bound a helper that exits while a child still holds its output pipes.
+const providerPipeDrainLimit = time.Second
+
 type vendorExecution struct {
 	validate   func(string) error
 	credential func(string) (string, error)
@@ -79,6 +82,7 @@ func readVendorWithOperations(ctx context.Context, s model.Source, b model.Bindi
 
 func executeVendorCommand(ctx context.Context, command vendorInvocation) error {
 	cmd := exec.CommandContext(ctx, command.executable, command.arguments...)
+	cmd.WaitDelay = providerPipeDrainLimit
 	cmd.Dir, cmd.Env = command.home, command.environment
 	cmd.Stdout, cmd.Stderr = command.output, &discardBuffer{}
 	return cmd.Run()

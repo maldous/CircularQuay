@@ -179,9 +179,14 @@ class SonarBaselineContracts(unittest.TestCase):
         self.assertEqual(b"owned", path.read_bytes())
 
     def test_git_wrapper_is_bounded_noninteractive_and_excludes_ambient_config(self):
-        good = types.SimpleNamespace(returncode=0, stdout=b"owned")
+        def record_scratch(*_args, **kwargs):
+            scratch = Path(kwargs["env"]["TMPDIR"])
+            self.assertTrue(scratch.is_dir())
+            self.assertFalse(scratch.stat().st_mode & 0o077)
+            return types.SimpleNamespace(returncode=0, stdout=b"owned")
+
         with mock.patch.dict(os.environ, {"GIT_DIR": "synthetic-unselected", "PYTHONPATH": "synthetic-unselected"}), \
-                mock.patch.object(BASE.subprocess, "run", return_value=good) as run:
+                mock.patch.object(BASE.subprocess, "run", side_effect=record_scratch) as run:
             self.assertEqual(b"owned", BASE.git(str(self.root), "rev-parse", "HEAD", data=b"input"))
         args, kwargs = run.call_args
         self.assertIn("--no-replace-objects", args[0])
@@ -192,6 +197,7 @@ class SonarBaselineContracts(unittest.TestCase):
         self.assertNotIn("GIT_DIR", kwargs["env"])
         self.assertNotIn("PYTHONPATH", kwargs["env"])
         self.assertEqual("/dev/null", kwargs["env"]["GIT_CONFIG_GLOBAL"])
+        self.assertFalse(Path(kwargs["env"]["TMPDIR"]).exists())
         for result in (types.SimpleNamespace(returncode=1, stdout=b""), types.SimpleNamespace(returncode=0, stdout=b"x" * ((4 << 20) + 1))):
             with mock.patch.object(BASE.subprocess, "run", return_value=result), self.assertRaises(ValueError):
                 BASE.git(str(self.root), "rev-parse", "HEAD")
