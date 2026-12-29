@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { browser } from './coverage-dom-fixture.test.mjs';
 let sequence = 0;
-async function editor(t, policy, schema) {
+async function editor(t, policy, schema, { savedDraft } = {}) {
   const x = browser(t, { hash: '#/configuration' }); const changed = [], exports = []; let saves = 0;
   schema ||= JSON.parse(await readFile(new URL('./local/policy-schema.json', import.meta.url)));
   policy ||= JSON.parse(await readFile(new URL('./local/linux-example.json', import.meta.url)));
   globalThis.fetch = async path => { if (path === '/local/policy-schema.json') return { ok: true, json: async () => schema }; if (path === '/local/linux-example.json') return { ok: true, text: async () => JSON.stringify(policy) }; throw Error('Unexpected owned fixture request'); };
   const { configuration } = await import(`./local/configuration.js?owned-editor=${++sequence}`); const state = { policy: structuredClone(policy) }; const root = x.document.querySelector('#app');
+  if (savedDraft) state.nativeEditor = structuredClone(savedDraft);
   await configuration(root, state, { changed: value => changed.push(value), save: () => saves++, exportJSON: (value, filename) => exports.push({ value: structuredClone(value), filename }) });
   async function action(name, attributes = {}) { const button = [...root.querySelectorAll('[data-cfg]')].find(node => node.dataset.cfg === name && Object.entries(attributes).every(([key, value]) => node.dataset[key] === value)); assert.ok(button, 'actual rendered action ' + name + JSON.stringify(attributes)); await root.onclick({ target: button, preventDefault() {} }); }
   function input(selector, value) { const control = root.querySelector(selector); assert.ok(control, 'actual rendered control ' + selector); control.value = value; control.onchange({ target: control }); }
@@ -101,6 +102,59 @@ test('editor search/details/more actions keep focus and absent/imported states e
   search = x.root.querySelector('#cfg-search'); search.value = ''; search.oninput({ target: search });
   const more = x.root.querySelector('.cfg-more'); more.open = true; more.ontoggle(); more.onkeydown({ key: 'Escape', preventDefault() {} }); assert.equal(more.open, false); assert.equal(x.document.activeElement, more.querySelector('summary'));
   await x.action('validate'); assert.match(x.root.textContent, /Checked locally/); assert.equal(x.sources.length, 0);
+});
+
+test('a retained proposal stays separate until the operator explicitly loads the saved policy', async t => {
+  const original = { sources: { own: { path: 'original.json' } } };
+  const proposal = { sources: { own: { path: 'proposed.json' } } };
+  const policy = { sources: { own: { path: 'accepted.json' } } };
+  const schema = { properties: { sources: { additionalProperties: {
+    properties: { path: { type: 'string' } },
+  } } } };
+  const x = await editor(t, policy, schema, { savedDraft: { original, document: proposal } });
+  assert.deepEqual(JSON.parse(x.root.querySelectorAll('.cfg-diff pre')[0].textContent), original);
+  assert.deepEqual(x.proposal(), proposal);
+  assert.deepEqual(x.state.policy, policy);
+  assert.match(x.root.querySelector('.cfg-message').textContent, /Editing a retained document/);
+  assert.equal(x.saves(), 0);
+
+  await x.action('load-policy');
+  assert.deepEqual(x.state.nativeEditor, { original: policy, document: policy });
+  assert.deepEqual(x.proposal(), policy);
+  assert.equal(x.saves(), 1);
+});
+
+test('declared choices allow repairing dangling source, workload and authority references', async t => {
+  const policy = JSON.parse(await readFile(new URL('./local/linux-example.json', import.meta.url)));
+  const cases = [
+    { section: 'workloads', pointer: '/workloads/reference-api/bindings/0/source', missing: 'missing-source', value: 'service-sops' },
+    { section: 'grants', pointer: '/grants/0/workload', missing: 'missing-workload', value: 'reference-api' },
+    { section: 'grants', pointer: '/grants/0/authority', missing: 'missing-authority', value: 'workforce' },
+  ];
+  policy.workloads['reference-api'].bindings[0].source = cases[0].missing;
+  policy.grants[0].workload = cases[1].missing;
+  policy.grants[0].authority = cases[2].missing;
+  const x = await editor(t, policy);
+
+  for (const { section, pointer, missing, value } of cases) {
+    await x.action('section', { section });
+    const selector = `select[data-pointer="${pointer}"]`;
+    const control = x.root.querySelector(selector);
+    assert.equal(control.value, missing);
+    assert.deepEqual(control.options.map(option => [option.value, option.textContent]), [
+      [missing, `Unsupported/unknown: ${missing}`], [value, value],
+    ]);
+    x.input(selector, value);
+  }
+  await x.action('validate');
+  assert.match(x.root.querySelector('.cfg-message').textContent, /schema and references passed/);
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+  await x.action('save');
+  assert.equal(x.saves(), 1);
+  assert.equal(x.state.policy.workloads['reference-api'].bindings[0].source, 'service-sops');
+  assert.equal(x.state.policy.grants[0].workload, 'reference-api');
+  assert.equal(x.state.policy.grants[0].authority, 'workforce');
 });
 
 test('schema and bundled-example failures stay local, fixed and nonactivating', async t => {
