@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { browser } from './coverage-dom-fixture.test.mjs';
+import { browser, registerDomFixtureTests } from './coverage-dom-fixture.test.mjs';
+import { registerCliFixtureTests } from './cli-process-fixture.test.mjs';
+
+registerCliFixtureTests();
+registerDomFixtureTests();
 
 test('actual local and remote entry URLs bind their declared model/tool closures without native or provider startup', async t => {
   const x = browser(t, { hash: '#/workbench' }); await import('./local/entry.js?owned-entry=local'); assert.ok(x.document.querySelector('#wb-grid')); assert.equal(x.sources.length, 1); x.event(x.window, 'pagehide'); assert.equal(x.sources[0].closed, true);

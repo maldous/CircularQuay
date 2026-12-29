@@ -5,6 +5,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import test from 'node:test';
+
+// Register once from the entry suite, even when other suites import this fixture.
+export function registerCliFixtureTests() {
+  test('a successful CLI exit still requires completed supervision and empty diagnostics', () => {
+    const clean = { status: 0, closed: true, reaped: true, signal: null, stderr: '' };
+    assertCliPassed(clean);
+    for (const failure of [{ closed: false }, { reaped: false }, { status: 1 },
+      { signal: 'SIGTERM' }, { stderr: 'fixture error' }, { error: new Error('timeout') }]) {
+      assert.throws(() => assertCliPassed({ ...clean, ...failure }), assert.AssertionError);
+    }
+  });
+}
 
 export function cliEnvironment() {
   const environment = { TZ: 'UTC' };

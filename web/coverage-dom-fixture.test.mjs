@@ -3,6 +3,20 @@
 // supplies explicit synthetic geometry/timers. Unexpected network fails closed.
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+export function registerDomFixtureTests() {
+  test('the help fixture rejects remote and query-bearing requests before reading assets', async () => {
+    const records = [];
+    const fetchAsset = publicHelpFetcher(records);
+    for (const path of ['https://example.invalid/help/generated/index.json',
+      '/help/generated/index.json?q=synthetic', '/client-help/generated/../index.json']) {
+      await assert.rejects(fetchAsset(path), /Unexpected asset path/);
+    }
+    assert.deepEqual(records, []);
+  });
+}
 
 const decode = text => String(text).replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, key) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' }[key]));
 const kebab = key => key.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
