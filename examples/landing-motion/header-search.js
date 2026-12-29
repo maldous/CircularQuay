@@ -31,7 +31,9 @@ export function mergeSuggestions(help, guides) {
   return results.slice(0, maximumSuggestions);
 }
 
-function initialise() {
+/** Mount help search once its controls are available. */
+export function mountHeaderSearch() {
+  if (typeof document === 'undefined') return;
   const form = document.querySelector('form.header-search');
   const input = document.querySelector('#site-search');
   const popup = document.querySelector('#site-search-popup');
@@ -126,4 +128,4 @@ function initialise() {
   document.addEventListener('pointerdown', event => { if (!form.contains(event.target) && !popup.contains(event.target)) { results = []; close({ invalidate: true }); } });
 }
 
-if (typeof document !== 'undefined') initialise();
+mountHeaderSearch();

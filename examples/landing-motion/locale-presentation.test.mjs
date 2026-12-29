@@ -105,7 +105,7 @@ test('deferred startup applies the latest locale once and a notice-less header n
   const applied = [];
   view.window.addEventListener('localechange', event => applied.push(event.detail.locale));
   document.readyState = 'loading';
-  await import('./locale.js?locale-presentation=partial-header');
+  const { restorePreviewLocale } = await import('./locale.js?locale-presentation=partial-header');
 
   assert.equal(button.disabled, true);
   assert.equal(heading.textContent, 'Initial title');
@@ -122,7 +122,70 @@ test('deferred startup applies the latest locale once and a notice-less header n
   view.event(document, 'DOMContentLoaded');
   assert.equal(document.documentElement.lang, 'ar');
   assert.deepEqual(applied, ['ar']);
+
+  restorePreviewLocale();
+  assert.equal(heading.textContent, 'Get the right');
+  assert.equal(document.documentElement.lang, 'en');
+  assert.equal(document.documentElement.dir, 'ltr');
+  assert.deepEqual(applied, ['ar', 'en']);
   assert.equal(view.timers.size, 0);
   assert.deepEqual(view.writes, []);
+  assert.deepEqual(view.sources, []);
+});
+
+test('restoring locale refreshes preview copy without writing storage or binding controls again', async t => {
+  const view = browser(t, {
+    html: `<main>
+      <h1 data-i18n="title1">Restored heading</h1><p data-i18n="page-only">Local annotation</p>
+      <p data-i18n="constructor">Restored annotation</p>
+      <select id="language" disabled><option value="en">English</option><option value="ar">العربية</option></select>
+      <img class="language-flag" alt="">
+      <button id="login" disabled>Sign-in preview</button><p id="login-status" role="status" hidden></p>
+    </main>`,
+    stored: { [storageKey]: 'en' },
+  });
+  const { document } = view;
+  const applied = [];
+  view.window.addEventListener('localechange', event => applied.push(event.detail.locale));
+  const { restorePreviewLocale } = await import('./locale.js?locale-presentation=restored-view');
+  const select = document.querySelector('#language');
+  const container = select.parentNode;
+  const heading = document.querySelector('h1');
+  const notice = document.querySelector('#login-status');
+  document.querySelector('#login').click();
+  assert.equal(notice.textContent, englishNotice);
+
+  select.remove();
+  heading.textContent = 'Restored heading';
+  view.data.set(storageKey, 'ar');
+  restorePreviewLocale();
+  assertLocale(view, 'ar', 'rtl', 'جهّز الأسرار');
+  assert.equal(notice.textContent, arabicNotice);
+  assert.equal(document.querySelector('[data-i18n="constructor"]').textContent, 'Restored annotation');
+
+  container.append(select);
+  restorePreviewLocale();
+  assert.equal(select.value, 'ar');
+  assert.equal(select.getAttribute('aria-label'), 'اللغة');
+  assert.equal(view.timers.size, 1);
+
+  view.setStorageBlocked(true);
+  restorePreviewLocale();
+  assertLocale(view, 'en', 'ltr', 'Get the right');
+  assert.equal(notice.textContent, englishNotice);
+  assert.equal(notice.hidden, false);
+  assert.equal(view.data.get(storageKey), 'ar');
+  assert.deepEqual(view.writes, []);
+
+  view.setStorageBlocked(false);
+  restorePreviewLocale();
+  assertLocale(view, 'ar', 'rtl', 'جهّز الأسرار');
+  selectLocale(view, select, 'en');
+  assertLocale(view, 'en', 'ltr', 'Get the right');
+  assert.equal(notice.textContent, englishNotice);
+  assert.deepEqual(applied, ['en', 'ar', 'ar', 'en', 'ar', 'en']);
+  assert.deepEqual(view.writes, [[storageKey, 'en']]);
+  await view.advance(8000);
+  assert.equal(notice.hidden, true);
   assert.deepEqual(view.sources, []);
 });

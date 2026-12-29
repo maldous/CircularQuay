@@ -50,18 +50,23 @@ const translations = {
   loginStatus: ['Sign-in isn’t connected in this local design preview.', 'تسجيل الدخول غير متصل في معاينة التصميم المحلية هذه.'],
   languageLabel: ['Language', 'اللغة'],
 };
-const copy = { en: {}, ar: {} };
+const copy = { en: Object.create(null), ar: Object.create(null) };
 for (const [key, [english, arabic]] of Object.entries(translations)) {
   copy.en[key] = english;
   copy.ar[key] = arabic;
 }
 
-function readLocale() {
-  try { return localStorage.getItem(storageKey) === 'ar' ? 'ar' : 'en'; } catch { return 'en'; }
+function normaliseLocale(locale) {
+  return locale === 'ar' ? 'ar' : 'en';
 }
 
-function applyLocale(locale, persist = true) {
-  const language = locale === 'ar' ? 'ar' : 'en';
+function readLocale() {
+  let saved;
+  try { saved = localStorage.getItem(storageKey); } catch { /* The preview defaults to English. */ }
+  return normaliseLocale(saved);
+}
+
+function applyLocale(language, persist) {
   const strings = copy[language];
   document.documentElement.lang = language;
   document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
@@ -83,26 +88,32 @@ function applyLocale(locale, persist = true) {
   window.dispatchEvent(new CustomEvent('localechange', { detail: { locale: language } }));
 }
 
+// Reapply the saved preference after a preview restores its translated content.
+// This leaves listener registration and preference writes to the interactive path.
+export function restorePreviewLocale() {
+  applyLocale(readLocale(), false);
+}
+
 function initialise() {
   const select = document.querySelector('#language');
-  applyLocale(readLocale(), false);
-  select?.addEventListener('change', event => applyLocale(event.currentTarget.value));
+  restorePreviewLocale();
+  select?.addEventListener('change', event => applyLocale(normaliseLocale(event.currentTarget.value), true));
 
   const login = document.querySelector('#login');
   const status = document.querySelector('#login-status');
   let timer;
-  if (login) login.disabled = false;
-  login?.addEventListener('click', () => {
-    if (!status) return;
-    status.textContent = copy[document.documentElement.lang === 'ar' ? 'ar' : 'en'].loginStatus;
-    status.hidden = false;
-    clearTimeout(timer);
-    timer = setTimeout(() => { status.hidden = true; }, 8000);
-  });
+  if (login) {
+    login.disabled = false;
+    login.addEventListener('click', () => {
+      if (status) {
+        status.textContent = copy[normaliseLocale(document.documentElement.lang)].loginStatus;
+        status.hidden = false;
+        clearTimeout(timer);
+        timer = setTimeout(() => { status.hidden = true; }, 8000);
+      }
+    });
+  }
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialise, { once: true });
 else initialise();
-
-// Keep the existing browser-module boundary explicit for module loaders.
-export {};
