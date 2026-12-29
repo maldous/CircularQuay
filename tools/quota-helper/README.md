@@ -1,8 +1,10 @@
 # Linux user quota helper
 
 `cq-quota-helper` is a one-shot, unprivileged Linux executable for the
-[execution boundary](../../docs/execution-boundary-redesign.md). Its initial
-source version is 0.1.0 and its wire version is 1. This directory provides a
+[execution boundary](../../docs/execution-boundary-redesign.md). It targets the
+[unreleased v1.0.0 line](../../RELEASE.md#version-and-branch-policy) and uses
+wire protocol version 1. The release manifest must pin the exact helper artifact
+separately from the caller and protocol version. This directory provides a
 development build and native tests. It neither installs a service nor changes
 the existing quota provider.
 
