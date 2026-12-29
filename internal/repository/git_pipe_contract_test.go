@@ -6,8 +6,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/maldous/CircularQuay/internal/fault"
+	"github.com/maldous/CircularQuay/internal/platform"
 )
 
 const gitPipeHelper = "CQ_TEST_OWNED_GIT_PIPE"
@@ -15,10 +19,18 @@ const gitPipeHelper = "CQ_TEST_OWNED_GIT_PIPE"
 func TestGitRunnerBoundsOpenOutputPipe(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 	defer cancel()
-	err := runNativeGit(ctx, os.Args[0], []string{gitPipeHelper + "=parent"},
-		[]string{"-test.run=^TestGitOutputPipeHelper$"}, io.Discard)
-	if !errors.Is(err, exec.ErrWaitDelay) {
-		t.Fatalf("open Git stdout pipe returned %v", err)
+	var processErr error
+	operations := gitRuntime{
+		find:  func(string) (string, error) { return filepath.Abs(os.Args[0]) },
+		quota: func(string) error { return nil },
+		run: func(ctx context.Context, invocation platform.ToolInvocation) error {
+			processErr = platform.RunVerifiedTool(ctx, invocation)
+			return processErr
+		},
+	}
+	data, err := executeGitWithRuntime(ctx, []string{gitPipeHelper + "=parent"}, 4096, operations, "-test.run=^TestGitOutputPipeHelper$")
+	if !errors.Is(processErr, exec.ErrWaitDelay) || !fault.Is(err, fault.Unavailable) || data != nil {
+		t.Fatalf("open Git stdout pipe returned %q, %v, process error %v", data, err, processErr)
 	}
 }
 

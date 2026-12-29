@@ -258,12 +258,42 @@ func completionExecutablePhase(t *testing.T, phase string) {
 		return digest, exceeded, err
 	}
 	sum := sha256.Sum256([]byte("owned"))
-	err := verifyExecutableWithOperations(path, hex.EncodeToString(sum[:]), ops)
+	handle, err := openVerifiedExecutableCapability(path, hex.EncodeToString(sum[:]), ops)
+	if handle != nil {
+		_ = handle.Close()
+		t.Fatal("refused verification returned a capability")
+	}
 	operation := executableSizeOperation
 	if phase == "changed" {
 		operation = "registered executable changed"
 	}
 	completionFault(t, err, fault.Trust, operation)
+}
+
+func TestVerifiedExecutableRetainsAndReleasesTheAdmittedHandle(t *testing.T) {
+	path := completionFile(t, "retained-inert")
+	expected := sha256.Sum256([]byte("owned"))
+	handle, err := OpenVerifiedExecutable(path, hex.EncodeToString(expected[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = handle.Close() })
+	named, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := handle.file.Stat()
+	if err != nil || !os.SameFile(named, opened) {
+		t.Fatal("the verified file handle was not retained")
+	}
+	if err := handle.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handle.file.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("verified file handle survived Close: %v", err)
+	}
+	completionFault(t, handle.Close(), fault.Apply, "close verified executable")
+	completionFault(t, new(VerifiedExecutable).Close(), fault.Invalid, "verified executable handle required")
 }
 
 func TestCompletionExecutableAdmissionLateRefusals(t *testing.T) {
@@ -399,7 +429,11 @@ func TestCompletionExecutableActualGrowthBound(t *testing.T) {
 		return file, resolved, before, err
 	}
 	sum := sha256.Sum256([]byte("owned"))
-	err := verifyExecutableWithOperations(path, hex.EncodeToString(sum[:]), ops)
+	handle, err := openVerifiedExecutableCapability(path, hex.EncodeToString(sum[:]), ops)
+	if handle != nil {
+		_ = handle.Close()
+		t.Fatal("refused verification returned a capability")
+	}
 	completionFault(t, err, fault.Trust, executableSizeOperation)
 	if opened == nil {
 		t.Fatal("growth fixture never admitted")

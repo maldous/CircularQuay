@@ -131,6 +131,80 @@ func TestSOPSOrchestrationBoundaryContractOutputLimitAndPositiveControl(t *testi
 	}
 }
 
+func TestSOPSOrchestrationBoundaryContractFixedInvocation(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		args        []string
+		input       []byte
+		credentials sopsCredentials
+	}{
+		{name: "unsupported operation", args: []string{"publish"}},
+		{name: "additional argument", args: append(sopsDecryptArgs(), "unexpected-path.json")},
+		{name: "missing age flag", args: append(sopsEncryptArgs(), "unexpected", "age1synthetic")},
+		{name: "empty age recipient", args: append(sopsEncryptArgs(), "--age", "age1synthetic,")},
+		{name: "encryption identity", args: append(sopsEncryptArgs(), "--age", "age1synthetic"), credentials: sopsCredentials{ageFile: "unused"}},
+		{name: "oversized input", args: sopsDecryptArgs(), input: make([]byte, platform.MaxDocumentSize+1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newSOPSExecutionFixture(t)
+			data, err := runSOPSWithOperations(context.Background(), fixture.executable, test.args, test.input, test.credentials, fixture.operations())
+			if data != nil || !fault.Is(err, fault.Invalid) || len(fixture.steps) != 0 {
+				t.Fatalf("invalid invocation produced output or prepared the helper: %v, %v", err, fixture.steps)
+			}
+			fixture.assertHomeLifetime(t, false)
+		})
+	}
+	if !allowedSOPSInvocation(append(sopsEncryptArgs(), "--age", "age1synthetic,age1other"), sopsCredentials{}) {
+		t.Fatal("admitted age-only encryption lost its fixed argument contract")
+	}
+}
+
+func TestSOPSOrchestrationBoundaryContractCancellationBeforeCredentials(t *testing.T) {
+	fixture := newSOPSExecutionFixture(t)
+	operations := fixture.operations()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	operations.makeHome = func(parent, name string) (string, error) {
+		defer cancel()
+		return fixture.makeHome(parent, name)
+	}
+	assertSOPSExecutionCancellation(t, ctx, fixture, operations, "home")
+}
+
+func TestSOPSOrchestrationBoundaryContractCancellationBeforeRun(t *testing.T) {
+	fixture := newSOPSExecutionFixture(t)
+	operations := fixture.operations()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	operations.environment = func(home, ageFile, tokenFile string, allowlist []string) ([]string, error) {
+		defer cancel()
+		return fixture.environment(home, ageFile, tokenFile, allowlist)
+	}
+	assertSOPSExecutionCancellation(t, ctx, fixture, operations, "environment")
+}
+
+func TestSOPSOrchestrationBoundaryContractCancellationDiscardsCompletedOutput(t *testing.T) {
+	fixture := newSOPSExecutionFixture(t)
+	fixture.output = []byte("SYNTHETIC_OUTPUT")
+	operations := fixture.operations()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	operations.run = func(ctx context.Context, command sopsCommand) error {
+		defer cancel()
+		return fixture.run(ctx, command)
+	}
+	assertSOPSExecutionCancellation(t, ctx, fixture, operations, "run")
+}
+
+func assertSOPSExecutionCancellation(t *testing.T, ctx context.Context, fixture *sopsExecutionFixture, operations sopsExecution, lastStep string) {
+	t.Helper()
+	data, err := runSOPSWithOperations(ctx, fixture.executable, sopsDecryptArgs(), []byte("SYNTHETIC_INPUT"), sopsCredentials{}, operations)
+	if data != nil || !fault.Is(err, fault.Denied) || len(fixture.steps) == 0 || fixture.steps[len(fixture.steps)-1] != lastStep {
+		t.Fatalf("cancelled invocation produced output or continued: %v, %v", err, fixture.steps)
+	}
+	fixture.assertHomeLifetime(t, true)
+}
+
 func assertSOPSExecutionOutput(t *testing.T, data []byte, err error, overflow bool) {
 	t.Helper()
 	if overflow {

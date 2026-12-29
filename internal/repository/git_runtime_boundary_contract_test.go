@@ -5,35 +5,37 @@ import (
 	"errors"
 	"io"
 	"reflect"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/maldous/CircularQuay/internal/fault"
+	"github.com/maldous/CircularQuay/internal/platform"
 )
 
 func TestGitRuntimeBoundaryContractEveryPrelaunchRefusalIsOrderedAndSanitized(t *testing.T) {
 	for _, test := range []struct {
-		stage string
-		kind  fault.Kind
-		steps []string
+		stage     string
+		kind      fault.Kind
+		operation string
+		steps     []string
 	}{
-		{"find", fault.Unsupported, []string{"find"}},
-		{"validate", fault.Trust, []string{"find", "validate"}},
-		{"quota", fault.Unsupported, []string{"find", "validate", "quota"}},
-		{"run", fault.Unavailable, []string{"find", "validate", "quota", "run"}},
+		{"find", fault.Unsupported, "git_dependency", []string{"find"}},
+		{"validate", fault.Trust, "git_dependency", []string{"find", "validate"}},
+		{"quota", fault.Unsupported, "disk_quota_identity", []string{"find", "validate", "quota"}},
+		{"run", fault.Unavailable, "git_command", []string{"find", "validate", "quota", "run"}},
 	} {
 		t.Run(test.stage, func(t *testing.T) {
-			assertGitRuntimeRefusal(t, test.stage, test.kind, test.steps)
+			assertGitRuntimeRefusal(t, test.stage, test.kind, test.operation, test.steps)
 		})
 	}
 }
 
-func assertGitRuntimeRefusal(t *testing.T, stage string, kind fault.Kind, wanted []string) {
+func assertGitRuntimeRefusal(t *testing.T, stage string, kind fault.Kind, operation string, wanted []string) {
 	t.Helper()
 	steps := []string{}
 	operations := syntheticGitRuntime(t, stage, &steps, "owned")
 	data, err := executeGitWithRuntime(context.Background(), []string{"SYNTHETIC_BOUNDARY=1"}, 8, operations, "version")
-	if data != nil || !fault.Is(err, kind) || strings.Contains(err.Error(), "PRIVATE_DATA") {
+	if data != nil || !fault.Is(err, kind) || err.Error() != failure(kind, operation).Error() {
 		t.Fatalf("prelaunch refusal released data or upstream details: %q, %v", data, err)
 	}
 	if !reflect.DeepEqual(steps, wanted) {
@@ -64,43 +66,47 @@ func syntheticGitRuntime(t *testing.T, fail string, steps *[]string, output stri
 		}
 		return nil
 	}
+	const discovered = "synthetic-discovery-path"
+	const selected = "synthetic-retained-executable"
 	return gitRuntime{
 		find: func(name string) (string, error) {
 			if name != "git" {
 				t.Fatal("lookup selected an undeclared program")
 			}
-			return "synthetic-program-not-executed", step("find")
-		},
-		validate: func(program string) error {
-			assertSyntheticGitProgram(t, program)
-			return step("validate")
+			return discovered, step("find")
 		},
 		quota: func(program string) error {
-			assertSyntheticGitProgram(t, program)
+			if program != selected {
+				t.Fatal("quota guard checked the discovery path instead of the retained executable")
+			}
 			return step("quota")
 		},
-		run: func(ctx context.Context, program string, environment, arguments []string, writer io.Writer) error {
-			assertSyntheticGitProgram(t, program)
-			assertSyntheticGitInvocation(t, ctx, environment, arguments)
+		run: func(ctx context.Context, invocation platform.ToolInvocation) error {
+			assertSyntheticGitInvocation(t, ctx, invocation, discovered)
+			if err := step("validate"); err != nil {
+				return fault.New(fault.Trust, "PRIVATE_DATA")
+			}
+			if err := invocation.ValidateSelected(selected); err != nil {
+				return err
+			}
 			if err := step("run"); err != nil {
 				return err
 			}
-			_, err := io.WriteString(writer, output)
+			_, err := io.WriteString(invocation.Stdout, output)
 			return err
 		},
 	}
 }
 
-func assertSyntheticGitProgram(t *testing.T, program string) {
+func assertSyntheticGitInvocation(t *testing.T, ctx context.Context, invocation platform.ToolInvocation, discovered string) {
 	t.Helper()
-	if program != "synthetic-program-not-executed" {
-		t.Fatal("native program selection escaped the explicit fake")
+	if ctx.Err() != nil || invocation.Path != discovered || invocation.Dir != "" || invocation.SHA256 != "" {
+		t.Fatal("fake runner received unexpected context, executable or directory")
 	}
-}
-
-func assertSyntheticGitInvocation(t *testing.T, ctx context.Context, environment, arguments []string) {
-	t.Helper()
-	if ctx.Err() != nil || !reflect.DeepEqual(environment, []string{"SYNTHETIC_BOUNDARY=1"}) || !reflect.DeepEqual(arguments, []string{"version"}) {
-		t.Fatal("fake runner received unexpected context, environment or argv")
+	if !reflect.DeepEqual(invocation.Env, []string{"SYNTHETIC_BOUNDARY=1"}) || !reflect.DeepEqual(invocation.Args, []string{"version"}) {
+		t.Fatal("fake runner received unexpected environment or argv")
+	}
+	if invocation.Stdin != nil || invocation.Stdout == nil || invocation.Stderr != io.Discard || invocation.WaitDelay != time.Second {
+		t.Fatal("fake runner received unexpected I/O or pipe timeout")
 	}
 }

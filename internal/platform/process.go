@@ -62,28 +62,47 @@ func runWithIOOperations(ctx context.Context, work model.Workload, gen model.Gen
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-	cmd.Env = env
-	cmd.Dir = directory
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = streams.stdin, streams.stdout, streams.stderr
 	// A child can exit while a descendant retains its standard streams. Bound
 	// the pipe drain so that such a descriptor does not indefinitely retain the
 	// caller, but do not claim this closes or contains that descendant.
-	cmd.WaitDelay = pipeDrainWaitDelay
-	runErr := ops.run(cmd)
+	spec := ToolInvocation{
+		Path:      args[0],
+		SHA256:    work.CommandSHA256,
+		Args:      args[1:],
+		Dir:       directory,
+		Env:       env,
+		Stdin:     streams.stdin,
+		Stdout:    streams.stdout,
+		Stderr:    streams.stderr,
+		WaitDelay: pipeDrainWaitDelay,
+	}
+	var exitCode int
+	runErr := runVerifiedTool(ctx, spec, func(cmd *exec.Cmd) error {
+		// Executable verification may take long enough for a value to expire.
+		if !generationCurrent(gen) {
+			return fault.New(fault.Expired, "generation expired before launch")
+		}
+		code, err := workloadRunResult(ops.run(cmd))
+		exitCode = code
+		return err
+	})
 	if err := ctx.Err(); err != nil {
 		// CommandContext can surface cancellation as an ExitError after killing
 		// the immediate child. Preserve the caller's cancellation contract rather
 		// than misrepresenting it as an ordinary workload exit status.
 		return 0, err
 	}
-	if runErr != nil {
-		if exit, ok := runErr.(*exec.ExitError); ok {
-			return exit.ExitCode(), nil
-		}
-		return 0, fault.New(fault.Apply, "launch workload")
+	return exitCode, runErr
+}
+
+func workloadRunResult(err error) (int, error) {
+	if err == nil {
+		return 0, nil
 	}
-	return 0, nil
+	if exit, ok := err.(*exec.ExitError); ok {
+		return exit.ExitCode(), nil
+	}
+	return 0, fault.New(fault.Apply, "launch workload")
 }
 
 func launchInputs(work model.Workload, gen model.Generation, override []string) ([]string, []string, string, error) {
@@ -155,36 +174,70 @@ func generationCurrent(gen model.Generation) bool {
 	return true
 }
 
+// VerifiedExecutable retains the read-only file handle whose contents matched
+// the expected digest. Callers must close the handle after use.
+type VerifiedExecutable struct {
+	file *os.File
+}
+
+// Close releases the verified file handle.
+func (executable *VerifiedExecutable) Close() error {
+	if executable == nil || executable.file == nil {
+		return fault.New(fault.Invalid, "verified executable handle required")
+	}
+	if err := executable.file.Close(); err != nil {
+		return fault.New(fault.Apply, "close verified executable")
+	}
+	return nil
+}
+
+// OpenVerifiedExecutable opens a protected executable, checks its exact SHA-256
+// identity and retains the verified object. It does not launch the executable.
+func OpenVerifiedExecutable(path, expected string) (*VerifiedExecutable, error) {
+	return openVerifiedExecutableCapability(path, expected, defaultExecutableBoundaryOperations())
+}
+
 // VerifyExecutable binds a registered action to reviewed bytes. Pinning the
 // executable does not by itself make editable scripts or arbitrary code safe.
 func VerifyExecutable(path, expected string) error {
-	return verifyExecutableWithOperations(path, expected, defaultExecutableBoundaryOperations())
+	executable, err := OpenVerifiedExecutable(path, expected)
+	if err == nil {
+		_ = executable.Close()
+	}
+	return err
 }
 
-func verifyExecutableWithOperations(path, expected string, ops executableBoundaryOperations) error {
+func openVerifiedExecutableCapability(path, expected string, ops executableBoundaryOperations) (*VerifiedExecutable, error) {
 	decoded, err := expectedExecutableDigest(path, expected)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	f, resolved, before, err := ops.open(path)
+	file, resolved, before, err := ops.open(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer f.Close()
+	retained := false
+	defer func() {
+		if !retained {
+			_ = file.Close()
+		}
+	}()
+	if err := verifyOpenedExecutable(file, resolved, before, decoded, ops); err != nil {
+		return nil, err
+	}
+	retained = true
+	return &VerifiedExecutable{file: file}, nil
+}
+
+func verifyOpenedExecutable(file *os.File, resolved string, before os.FileInfo, expected []byte, ops executableBoundaryOperations) error {
 	if !withinExecutableReadBound(before.Size()) {
 		return fault.New(fault.Trust, executableSizeOperation)
 	}
-	digest, exceeded, err := ops.digest(f, maxVerifiedExecutableBytes)
-	if err != nil {
+	digest, exceeded, err := ops.digest(file, maxVerifiedExecutableBytes)
+	if err != nil || exceeded {
 		return fault.New(fault.Trust, executableSizeOperation)
 	}
-	if exceeded {
-		return fault.New(fault.Trust, executableSizeOperation)
-	}
-	if !stableVerifiedExecutable(f, resolved, before) {
-		return fault.New(fault.Trust, "registered executable changed")
-	}
-	if !bytesEqual(digest, decoded) {
+	if !stableVerifiedExecutable(file, resolved, before) || !bytesEqual(digest, expected) {
 		return fault.New(fault.Trust, "registered executable changed")
 	}
 	return nil

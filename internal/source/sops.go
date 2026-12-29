@@ -9,8 +9,8 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,7 +105,7 @@ func encryptSnapshotWithRunner(ctx context.Context, config model.Snapshot, value
 		return fault.New(fault.Invalid, "snapshot recipients required")
 	}
 	for _, recipient := range config.Recipients {
-		if !strings.HasPrefix(recipient, "age1") || strings.ContainsAny(recipient, ",\n\r\x00 ") {
+		if !validSnapshotRecipient(recipient) {
 			return fault.New(fault.Invalid, "snapshot age recipient")
 		}
 	}
@@ -156,6 +156,29 @@ func sopsDecryptArgs() []string {
 
 func sopsEncryptArgs() []string {
 	return []string{"encrypt", sopsInputTypeFlag, sopsJSONDocumentType, sopsOutputTypeFlag, sopsJSONDocumentType, sopsFilenameFlag, sopsJSONFilename}
+}
+
+func validSnapshotRecipient(recipient string) bool {
+	return strings.HasPrefix(recipient, "age1") && !strings.ContainsAny(recipient, ",\n\r\x00 ")
+}
+
+func allowedSOPSInvocation(args []string, credentials sopsCredentials) bool {
+	if slices.Equal(args, sopsDecryptArgs()) {
+		return true
+	}
+	encrypt := sopsEncryptArgs()
+	if len(args) != len(encrypt)+2 || !slices.Equal(args[:len(encrypt)], encrypt) || args[len(encrypt)] != "--age" {
+		return false
+	}
+	if credentials.ageFile != "" || credentials.tokenFile != "" || len(credentials.allowlist) != 0 {
+		return false
+	}
+	for _, recipient := range strings.Split(args[len(encrypt)+1], ",") {
+		if !validSnapshotRecipient(recipient) {
+			return false
+		}
+	}
+	return true
 }
 
 type sopsMetadata struct {
@@ -297,19 +320,10 @@ func runSOPS(ctx context.Context, executable string, args []string, input []byte
 }
 
 func runSOPSWithOperations(ctx context.Context, executable string, args []string, input []byte, credentials sopsCredentials, operations sopsExecution) ([]byte, error) {
-	// Cancellation must fence helper and credential preparation, not only the
-	// eventual child process start performed by CommandContext.
 	if ctx.Err() != nil {
 		return nil, fault.New(fault.Denied, "provider_cancelled")
 	}
-	if !filepath.IsAbs(executable) {
-		return nil, fault.New(fault.Unsupported, "absolute SOPS executable required")
-	}
-	info, err := os.Stat(executable)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, fault.New(fault.Unsupported, "SOPS executable unavailable")
-	}
-	if err := operations.validate(executable); err != nil {
+	if err := validateSOPSInvocation(executable, args, input, credentials, operations.validate); err != nil {
 		return nil, err
 	}
 	home, err := operations.makeHome("", "cq-sops-*")
@@ -317,6 +331,9 @@ func runSOPSWithOperations(ctx context.Context, executable string, args []string
 		return nil, fault.New(fault.Apply, "isolate SOPS identity discovery")
 	}
 	defer operations.removeHome(home)
+	if ctx.Err() != nil {
+		return nil, fault.New(fault.Denied, "provider_cancelled")
+	}
 	env, err := operations.environment(home, credentials.ageFile, credentials.tokenFile, credentials.allowlist)
 	if err != nil {
 		return nil, err
@@ -325,7 +342,10 @@ func runSOPSWithOperations(ctx context.Context, executable string, args []string
 	defer cancel()
 	var output cappedBuffer
 	command := sopsCommand{executable: executable, arguments: args, environment: env, home: home, input: input, output: &output}
-	if err := operations.run(ctx, command); err != nil {
+	if ctx.Err() != nil {
+		return nil, fault.New(fault.Denied, "provider_cancelled")
+	}
+	if err := operations.run(ctx, command); err != nil || ctx.Err() != nil {
 		return nil, fault.New(fault.Denied, "SOPS operation failed")
 	}
 	if output.overflow {
@@ -334,12 +354,26 @@ func runSOPSWithOperations(ctx context.Context, executable string, args []string
 	return output.Bytes(), nil
 }
 
+func validateSOPSInvocation(executable string, args []string, input []byte, credentials sopsCredentials, validate func(string) error) error {
+	if !filepath.IsAbs(executable) {
+		return fault.New(fault.Unsupported, "absolute SOPS executable required")
+	}
+	info, err := os.Stat(executable)
+	if err != nil || !info.Mode().IsRegular() {
+		return fault.New(fault.Unsupported, "SOPS executable unavailable")
+	}
+	if len(input) > platform.MaxDocumentSize || !allowedSOPSInvocation(args, credentials) {
+		return fault.New(fault.Invalid, "SOPS invocation")
+	}
+	return validate(executable)
+}
+
 func executeSOPSCommand(ctx context.Context, command sopsCommand) error {
-	cmd := exec.CommandContext(ctx, command.executable, command.arguments...)
-	cmd.WaitDelay = providerPipeDrainLimit
-	cmd.Env, cmd.Stdin, cmd.Dir = command.environment, bytes.NewReader(command.input), command.home
-	cmd.Stdout, cmd.Stderr = command.output, io.Discard
-	return cmd.Run()
+	return platform.RunVerifiedTool(ctx, platform.ToolInvocation{
+		Path: command.executable, Args: command.arguments, Dir: command.home,
+		Env: command.environment, Stdin: bytes.NewReader(command.input),
+		Stdout: command.output, Stderr: io.Discard, WaitDelay: providerPipeDrainLimit,
+	})
 }
 
 func sopsEnvironment(home, ageFile, tokenFile string, allowlist []string) ([]string, error) {

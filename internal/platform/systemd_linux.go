@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -35,8 +34,7 @@ func applySystemdWithRunner(ctx context.Context, target model.Target, data []byt
 	// the systemd credential alphabet; no shell or inherited environment exists.
 	out := &boundedSystemdOutput{}
 	if err := run(ctx, systemCommand{
-		path: "/usr/bin/systemd-creds", args: []string{"encrypt", "--name=" + name, "-", "-"},
-		env: []string{}, stdin: bytes.NewReader(data), stdout: out, stderr: io.Discard,
+		action: systemdEncrypt, credential: name, input: bytes.NewReader(data), output: out,
 	}); err != nil {
 		return fault.New(fault.Apply, "systemd credential encryption")
 	}
@@ -57,20 +55,30 @@ func (output *boundedSystemdOutput) Write(data []byte) (int, error) {
 
 func (output *boundedSystemdOutput) Bytes() []byte { return output.buffer.Bytes() }
 
-func systemdCredentialName(path string) (string, error) {
+type systemdCredentialID string
+
+func systemdCredentialName(path string) (systemdCredentialID, error) {
 	if !filepath.IsAbs(path) {
 		return "", fault.New(fault.Invalid, "absolute systemd credential path required")
 	}
-	name := filepath.Base(path)
-	if name == "." || name == "" || len(name) > 200 || strings.HasPrefix(name, "-") {
+	name := systemdCredentialID(filepath.Base(path))
+	if !validSystemdCredentialID(name) {
 		return "", fault.New(fault.Invalid, "systemd credential name")
+	}
+	return name, nil
+}
+
+func validSystemdCredentialID(id systemdCredentialID) bool {
+	name := string(id)
+	if name == "." || name == ".." || name == "" || len(name) > 200 || strings.HasPrefix(name, "-") {
+		return false
 	}
 	for _, character := range name {
 		if !systemdCredentialRune(character) {
-			return "", fault.New(fault.Invalid, "systemd credential name")
+			return false
 		}
 	}
-	return name, nil
+	return true
 }
 
 func systemdCredentialRune(character rune) bool {

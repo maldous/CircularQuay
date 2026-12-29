@@ -195,7 +195,7 @@ func assertNativeHelperDriftDenied(t *testing.T, location, phase string) {
 		}
 	}
 	calls := 0
-	tools.command = nativeHelperDriftCommand(phase, &calls, mutate)
+	tools.command = testManifestCommand(nativeHelperDriftCommand(phase, &calls, mutate))
 	wantCalls, wantCode := 0, "helper_digest_mismatch"
 	if phase == "before" {
 		mutate()

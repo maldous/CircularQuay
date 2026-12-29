@@ -3,6 +3,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -26,14 +27,13 @@ var gitVersion = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)(?:\.[0-9]+)
 var runGit = executeGit
 
 type gitRuntime struct {
-	find     func(string) (string, error)
-	validate func(string) error
-	quota    func(string) error
-	run      func(context.Context, string, []string, []string, io.Writer) error
+	find  func(string) (string, error)
+	quota func(string) error
+	run   func(context.Context, platform.ToolInvocation) error
 }
 
 func executeGit(ctx context.Context, environment []string, limit int64, arguments ...string) ([]byte, error) {
-	operations := gitRuntime{find: exec.LookPath, validate: platform.ValidateExecutable, quota: quota.ValidateUnprivilegedExecution, run: runNativeGit}
+	operations := gitRuntime{find: exec.LookPath, quota: quota.ValidateUnprivilegedExecution, run: platform.RunVerifiedTool}
 	return executeGitWithRuntime(ctx, environment, limit, operations, arguments...)
 }
 
@@ -42,33 +42,36 @@ func executeGitWithRuntime(ctx context.Context, environment []string, limit int6
 	if err != nil {
 		return nil, failure(fault.Unsupported, "git_dependency")
 	}
-	if operations.validate(program) != nil {
-		return nil, failure(fault.Trust, "git_dependency")
-	}
-	if operations.quota(program) != nil {
-		return nil, failure(fault.Unsupported, "disk_quota_identity")
-	}
 	output := &limitedOutput{remaining: limit}
-	if err = operations.run(ctx, program, environment, arguments, output); err != nil {
+	err = operations.run(ctx, platform.ToolInvocation{
+		Path:   program,
+		Args:   arguments,
+		Env:    environment,
+		Stdout: output,
+		Stderr: io.Discard,
+		// A helper can outlive Git while holding its stdout pipe open.
+		WaitDelay: time.Second,
+		ValidateSelected: func(selected string) error {
+			// Check the actual retained executable's set-ID bits and file
+			// capabilities along with the caller's quota identity.
+			if operations.quota(selected) != nil {
+				return quota.ErrPrivileged
+			}
+			return nil
+		},
+	})
+	switch {
+	case errors.Is(err, quota.ErrPrivileged):
+		return nil, failure(fault.Unsupported, "disk_quota_identity")
+	case fault.Is(err, fault.Trust) && !errors.Is(err, errGitOutputSize):
+		return nil, failure(fault.Trust, "git_dependency")
+	case err != nil:
 		return nil, failure(fault.Unavailable, "git_command")
 	}
 	return output.buffer.Bytes(), nil
 }
 
-// runNativeGit is the production-only process boundary. Per-call tests of the
-// surrounding guards supply a different runner, never a package-global hook.
-func runNativeGit(ctx context.Context, program string, environment, arguments []string, output io.Writer) error {
-	// This is direct exec, never a shell. program is resolved and ACL-checked
-	// above; arguments are constructed by this package from validated policy,
-	// fixed Git subcommands and fixed ref names before reaching this boundary.
-	command := exec.CommandContext(ctx, program, arguments...)
-	// A helper can outlive Git while holding its stdout pipe open.
-	command.WaitDelay = time.Second
-	command.Env = environment
-	command.Stderr = io.Discard
-	command.Stdout = output
-	return command.Run()
-}
+var errGitOutputSize = failure(fault.Trust, "git_output_size")
 
 type limitedOutput struct {
 	buffer    bytes.Buffer
@@ -77,7 +80,7 @@ type limitedOutput struct {
 
 func (output *limitedOutput) Write(data []byte) (int, error) {
 	if int64(len(data)) > output.remaining {
-		return 0, failure(fault.Trust, "git_output_size")
+		return 0, errGitOutputSize
 	}
 	output.remaining -= int64(len(data))
 	return output.buffer.Write(data)

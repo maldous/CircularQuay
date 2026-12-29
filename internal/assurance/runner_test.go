@@ -3,9 +3,11 @@ package assurance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,8 +16,35 @@ import (
 	"github.com/maldous/CircularQuay/internal/platform"
 )
 
+func testManifestCommand(command commandFunc) manifestCommandFunc {
+	return func(ctx context.Context, invocation platform.ToolInvocation) commandResult {
+		return command(ctx, invocation.Path, invocation.Args, invocation.Dir, invocation.Env)
+	}
+}
+
+func run(ctx context.Context, options Options, command commandFunc) (Report, error) {
+	return runAudit(ctx, options, testManifestCommand(command))
+}
+
+func newQualifiedTools(manifest VerifiedToolManifest, command commandFunc) *qualifiedTools {
+	return newManifestBoundTools(manifest, testManifestCommand(command))
+}
+
+// Only local test fixtures select a command by name. The production audit
+// always passes the protected manifest's absolute executable and digest.
+func runCommand(ctx context.Context, binary string, arguments []string, directory string, environment []string) commandResult {
+	path, err := exec.LookPath(binary)
+	if errors.Is(err, exec.ErrNotFound) {
+		return commandResult{exitCode: 127, missing: true}
+	}
+	if err != nil {
+		return commandResult{exitCode: 1}
+	}
+	return runToolInvocation(ctx, platform.ToolInvocation{Path: path, Args: arguments, Dir: directory, Env: environment})
+}
+
 // runForTest keeps legacy source-identity fixtures isolated from production
-// execution. Production Run and run always require a verified tool manifest.
+// execution. Production Run and runAudit always require a verified tool manifest.
 func runForTest(ctx context.Context, options Options, command commandFunc) (Report, error) {
 	audit, err := prepareAudit(options)
 	if err != nil {

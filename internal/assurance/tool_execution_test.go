@@ -4,8 +4,42 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	"github.com/maldous/CircularQuay/internal/platform"
 )
+
+func TestQualifiedToolsPassesManifestPinToBothInvocations(t *testing.T) {
+	verified, err := LoadToolManifest(writeManifest(t, manifestFixture(t)), fixtureLocations(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := verified.Tools[0]
+	directory := t.TempDir()
+	environment := []string{"HOME=" + directory}
+	arguments := []string{"rev-parse", "--show-prefix"}
+	var invocations []platform.ToolInvocation
+	tools := newManifestBoundTools(verified, func(_ context.Context, invocation platform.ToolInvocation) commandResult {
+		invocations = append(invocations, invocation)
+		if len(invocations) == 1 {
+			return commandResult{output: []byte("version-output-git")}
+		}
+		return commandResult{output: []byte("fixture result")}
+	})
+	command := tools.commandFor("git")
+	result := command(context.Background(), "ignored-caller-path", arguments, directory, environment)
+	want := []platform.ToolInvocation{
+		{Path: git.Path, SHA256: git.SHA256, Args: []string{"--version"}, Dir: directory, Env: environment},
+		{Path: git.Path, SHA256: git.SHA256, Args: arguments, Dir: directory, Env: environment},
+	}
+	if !reflect.DeepEqual(invocations, want) {
+		t.Fatalf("unexpected tool invocations: got %+v, want %+v", invocations, want)
+	}
+	if result.exitCode != 0 || string(result.output) != "fixture result" {
+		t.Fatalf("requested command result not preserved: %+v", result)
+	}
+}
 
 func TestQualifiedToolsRejectsDigestBeforeVersionProbe(t *testing.T) {
 	manifest := manifestFixture(t)

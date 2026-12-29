@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -51,10 +50,7 @@ func readVendorWithOperations(ctx context.Context, s model.Source, b model.Bindi
 	if err != nil {
 		return model.Value{}, err
 	}
-	if err := operations.validate(s.Path); err != nil {
-		return model.Value{}, err
-	}
-	token, err := operations.credential(s.TokenFile)
+	token, err := readVendorCredential(ctx, s, operations)
 	if err != nil {
 		return model.Value{}, err
 	}
@@ -71,7 +67,10 @@ func readVendorWithOperations(ctx context.Context, s model.Source, b model.Bindi
 	}
 	var output limitedBuffer
 	command := vendorInvocation{executable: s.Path, arguments: args, home: home, environment: environment, output: &output}
-	if operations.run(bounded, command) != nil {
+	if bounded.Err() != nil {
+		return model.Value{}, fault.New(fault.Denied, "provider_cancelled")
+	}
+	if operations.run(bounded, command) != nil || bounded.Err() != nil {
 		return model.Value{}, fault.New(fault.Denied, "vendor_request")
 	}
 	if output.overflow {
@@ -80,12 +79,25 @@ func readVendorWithOperations(ctx context.Context, s model.Source, b model.Bindi
 	return parseVendorOutput(s, b, output.Bytes())
 }
 
+func readVendorCredential(ctx context.Context, source model.Source, operations vendorExecution) (string, error) {
+	if ctx.Err() != nil {
+		return "", fault.New(fault.Denied, "provider_cancelled")
+	}
+	if err := operations.validate(source.Path); err != nil {
+		return "", err
+	}
+	if ctx.Err() != nil {
+		return "", fault.New(fault.Denied, "provider_cancelled")
+	}
+	return operations.credential(source.TokenFile)
+}
+
 func executeVendorCommand(ctx context.Context, command vendorInvocation) error {
-	cmd := exec.CommandContext(ctx, command.executable, command.arguments...)
-	cmd.WaitDelay = providerPipeDrainLimit
-	cmd.Dir, cmd.Env = command.home, command.environment
-	cmd.Stdout, cmd.Stderr = command.output, &discardBuffer{}
-	return cmd.Run()
+	return platform.RunVerifiedTool(ctx, platform.ToolInvocation{
+		Path: command.executable, Args: command.arguments, Dir: command.home,
+		Env: command.environment, Stdout: command.output, Stderr: &discardBuffer{},
+		WaitDelay: providerPipeDrainLimit,
+	})
 }
 
 func validateVendorExecutable(path string) error {

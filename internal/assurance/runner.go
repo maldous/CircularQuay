@@ -39,6 +39,7 @@ type commandResult struct {
 	goFailure goFailureCapture
 }
 type commandFunc func(context.Context, string, []string, string, []string) commandResult
+type manifestCommandFunc func(context.Context, platform.ToolInvocation) commandResult
 
 const (
 	auditCommandWaitDelay      = 250 * time.Millisecond
@@ -57,10 +58,10 @@ func Run(ctx context.Context, options Options) (Report, error) {
 	if options.ToolManifest == "" {
 		return Report{}, errors.New("tool manifest is required")
 	}
-	return run(ctx, options, runCommand)
+	return runAudit(ctx, options, runToolInvocation)
 }
 
-func run(ctx context.Context, options Options, command commandFunc) (Report, error) {
+func runAudit(ctx context.Context, options Options, command manifestCommandFunc) (Report, error) {
 	audit, err := prepareAudit(options)
 	if err != nil {
 		return Report{}, err
@@ -101,14 +102,14 @@ func prepareAuditWithPath(options Options, absolute func(string) (string, error)
 	return auditRun{root: root, output: output, options: options, report: report, environment: auditEnvironment(filepath.Join(output, "home"))}, nil
 }
 
-func (audit auditRun) run(ctx context.Context, command commandFunc) (Report, error) {
+func (audit auditRun) run(ctx context.Context, command manifestCommandFunc) (Report, error) {
 	manifest, err := LoadToolManifest(audit.options.ToolManifest, ToolLocations{Source: audit.root, Output: audit.output})
 	if err != nil {
 		audit.report.Checks = append(audit.report.Checks, Check{Name: "tool_manifest", Required: true, Status: "failed", Code: "tool_manifest_invalid"})
 		audit.report.finish()
 		return writeFailedReport(audit.output, audit.report)
 	}
-	tools := newQualifiedTools(manifest, command)
+	tools := newManifestBoundTools(manifest, command)
 	if err = audit.bindMandatoryTools(tools); err != nil {
 		audit.report.Checks = append(audit.report.Checks, Check{Name: "tool_manifest", Required: true, Status: "failed", Code: "required_tool_missing"})
 		audit.report.ToolManifest = ptrToolManifest(tools.report())
@@ -650,24 +651,17 @@ func commandCaptureLimit(ctx context.Context) int {
 	return maximum
 }
 
-func runCommand(ctx context.Context, binary string, arguments []string, directory string, environment []string) commandResult {
+func runToolInvocation(ctx context.Context, invocation platform.ToolInvocation) commandResult {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, arguments...)
-	cmd.Dir = directory
-	cmd.Env = environment
-	// CommandContext kills the immediate process on cancellation, while
-	// WaitDelay bounds a finished process whose descendant retained an output
-	// pipe. Neither mechanism establishes descendant containment.
-	cmd.WaitDelay = auditCommandWaitDelay
+	// The deadline covers launch and immediate process cancellation. WaitDelay
+	// bounds pipe draining when a descendant retains an output descriptor.
+	invocation.WaitDelay = auditCommandWaitDelay
 	buffer := boundedBuffer{maximum: commandCaptureLimit(ctx)}
-	cmd.Stdout = &buffer
-	cmd.Stderr = &buffer
-	err := cmd.Run()
-	failure := parseGoFailureCapture(arguments, buffer.Bytes(), buffer.overflow)
-	if errors.Is(err, exec.ErrNotFound) {
-		return commandResult{exitCode: 127, missing: true}
-	}
+	invocation.Stdout = &buffer
+	invocation.Stderr = &buffer
+	err := platform.RunVerifiedTool(ctx, invocation)
+	failure := parseGoFailureCapture(invocation.Args, buffer.Bytes(), buffer.overflow)
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {

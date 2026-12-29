@@ -16,11 +16,11 @@ import (
 
 // qualifiedTools resolves audit commands only from a verified manifest. It
 // rechecks executable bytes and records a bounded version probe before each
-// requested command. It does not establish publisher provenance or sandbox
-// the program it starts.
+// requested command. Both launches receive the manifest digest. It does not
+// establish publisher provenance or sandbox the program it starts.
 type qualifiedTools struct {
 	manifest     VerifiedToolManifest
-	command      commandFunc
+	command      manifestCommandFunc
 	probes       map[string]ToolProbe
 	helperCopies map[string]string
 }
@@ -32,7 +32,7 @@ type ToolProbe struct {
 	Code   string `json:"code,omitempty"`
 }
 
-func newQualifiedTools(manifest VerifiedToolManifest, command commandFunc) *qualifiedTools {
+func newManifestBoundTools(manifest VerifiedToolManifest, command manifestCommandFunc) *qualifiedTools {
 	return &qualifiedTools{manifest: manifest, command: command, probes: map[string]ToolProbe{}, helperCopies: map[string]string{}}
 }
 
@@ -77,7 +77,10 @@ func (tools *qualifiedTools) runVerified(ctx context.Context, id string, tool Ve
 	if !toolMatchesDigest(tool) {
 		return tools.failed(id, "binary_digest_mismatch")
 	}
-	probe := tools.command(ctx, tool.Path, versionArguments(id), directory, environment)
+	invocation := platform.ToolInvocation{
+		Path: tool.Path, SHA256: tool.SHA256, Args: versionArguments(id), Dir: directory, Env: environment,
+	}
+	probe := tools.command(ctx, invocation)
 	if code := probeCode(id, tool, probe); code != "" {
 		return tools.failed(id, code)
 	}
@@ -91,7 +94,8 @@ func (tools *qualifiedTools) runVerified(ctx context.Context, id string, tool Ve
 		return tools.failed(id, "helper_changed_after_probe")
 	}
 	tools.probes[id] = ToolProbe{ID: id, Status: "passed"}
-	result := tools.command(ctx, tool.Path, arguments, directory, environment)
+	invocation.Args = arguments
+	result := tools.command(ctx, invocation)
 	if !tools.helpersMatch() {
 		return tools.failed(id, "helper_changed_during_execution")
 	}

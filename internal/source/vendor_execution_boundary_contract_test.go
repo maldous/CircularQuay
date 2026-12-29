@@ -39,6 +39,63 @@ func TestVendorExecutionBoundaryContractExplicitProjectionAndPositiveControl(t *
 	fixture.assertRemoved(t)
 }
 
+func TestVendorExecutionBoundaryContractCancellationBeforeCredential(t *testing.T) {
+	for _, stage := range []string{"before validation", "during validation"} {
+		t.Run(stage, func(t *testing.T) {
+			fixture := newVendorExecutionFixture(t)
+			operations := fixture.operations()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if stage == "before validation" {
+				cancel()
+			}
+			operations.validate = func(path string) error {
+				if ctx.Err() != nil {
+					t.Fatal("cancelled provider reached executable validation")
+				}
+				cancel()
+				return fixture.validate(path)
+			}
+			operations.credential = func(string) (string, error) {
+				t.Fatal("cancelled provider reached credential access")
+				return "", nil
+			}
+			value, err := readVendorWithOperations(ctx, fixture.source, fixture.binding, operations)
+			requireVendorAdmissionRefusal(t, value, err, fault.Denied, "provider_cancelled")
+		})
+	}
+}
+
+func TestVendorExecutionBoundaryContractCancellationBeforeRun(t *testing.T) {
+	fixture := newVendorExecutionFixture(t)
+	operations := fixture.operations()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	operations.lookup = func(name string) (string, bool) {
+		cancel()
+		return fixture.lookup(name)
+	}
+	value, err := readVendorWithOperations(ctx, fixture.source, fixture.binding, operations)
+	requireVendorAdmissionRefusal(t, value, err, fault.Denied, "provider_cancelled")
+	if fixture.runs != 0 || !fixture.removed {
+		t.Fatal("cancelled provider reached launch or kept its temporary home")
+	}
+}
+
+func TestVendorExecutionBoundaryContractCancellationDiscardsCompletedOutput(t *testing.T) {
+	fixture := newVendorExecutionFixture(t)
+	operations := fixture.operations()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	operations.run = func(ctx context.Context, invocation vendorInvocation) error {
+		defer cancel()
+		return fixture.run(ctx, invocation)
+	}
+	value, err := readVendorWithOperations(ctx, fixture.source, fixture.binding, operations)
+	requireVendorAdmissionRefusal(t, value, err, fault.Denied, "vendor_request")
+	fixture.assertRemoved(t)
+}
+
 type vendorExecutionFixture struct {
 	t        *testing.T
 	source   model.Source

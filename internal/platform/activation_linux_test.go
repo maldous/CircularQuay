@@ -3,9 +3,12 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,13 +18,14 @@ import (
 
 func TestActivateNativeCommandContract(t *testing.T) {
 	for _, test := range []struct {
-		name, activation, verb string
+		name, activation, verb, service string
 	}{
-		{name: "restart", activation: "restart", verb: "try-restart"},
-		{name: "reload", activation: "reload", verb: "reload"},
+		{name: "restart", activation: "restart", verb: "try-restart", service: "demo.service"},
+		{name: "reload", activation: "reload", verb: "reload", service: "demo.service"},
+		{name: "template instance", activation: "reload", verb: "reload", service: "demo@tenant-api.service"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			called, err := runActivationContract(t, test.activation, test.verb)
+			called, err := runActivationContract(t, test.activation, test.verb, test.service)
 			if err != nil || !called {
 				t.Fatalf("activateNativeWithRunner = %v, called %t", err, called)
 			}
@@ -29,21 +33,29 @@ func TestActivateNativeCommandContract(t *testing.T) {
 	}
 }
 
-func runActivationContract(t *testing.T, activation, verb string) (bool, error) {
+func runActivationContract(t *testing.T, activation, verb, service string) (bool, error) {
 	t.Helper()
 	called := false
-	err := activateNativeWithRunner(context.Background(), model.Target{Service: "demo.service", Activation: activation}, func(ctx context.Context, command systemCommand) error {
+	err := activateNativeWithRunner(context.Background(), model.Target{Service: service, Activation: activation}, func(ctx context.Context, command systemCommand) error {
 		called = true
-		assertSystemctlCommand(t, ctx, command, verb)
+		assertSystemctlCommand(t, ctx, command, verb, service)
 		return nil
 	})
 	return called, err
 }
 
-func assertSystemctlCommand(t *testing.T, ctx context.Context, command systemCommand, verb string) {
+func assertSystemctlCommand(t *testing.T, ctx context.Context, command systemCommand, verb, service string) {
 	t.Helper()
-	if command.path != "/usr/bin/systemctl" || !reflect.DeepEqual(command.args, []string{"--no-ask-password", verb, "--", "demo.service"}) || len(command.env) != 0 || command.stdin != nil {
-		t.Fatalf("command = %#v", command)
+	process, err := systemdProcess(ctx, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/usr/bin/systemctl", "--no-ask-password", verb, "--", service}
+	if process.Path != want[0] || !reflect.DeepEqual(process.Args, want) || !reflect.DeepEqual(process.Env, []string{}) || process.Stdin != nil || process.WaitDelay != systemdWaitDelay {
+		t.Fatalf("command = %#v", process)
+	}
+	if process.Stdout != io.Discard || process.Stderr != io.Discard {
+		t.Fatal("activation must discard both output streams")
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		t.Fatal("missing deadline")
@@ -51,7 +63,11 @@ func assertSystemctlCommand(t *testing.T, ctx context.Context, command systemCom
 }
 
 func TestActivateNativeRejectsInvalidServiceBeforeRunner(t *testing.T) {
-	for _, target := range []model.Target{{Service: "demo.socket", Activation: "restart"}, {Service: "demo.service", Activation: "none"}} {
+	for _, target := range []model.Target{
+		{Service: "demo.socket", Activation: "restart"},
+		{Service: "demo/path.service", Activation: "restart"},
+		{Service: "demo.service", Activation: "none"},
+	} {
 		called := false
 		err := activateNativeWithRunner(context.Background(), target, func(context.Context, systemCommand) error {
 			called = true
@@ -60,6 +76,17 @@ func TestActivateNativeRejectsInvalidServiceBeforeRunner(t *testing.T) {
 		if !fault.Is(err, fault.Invalid) || called {
 			t.Fatalf("invalid target = %#v, err %v, called %t", target, err, called)
 		}
+	}
+}
+
+func TestSystemdCommandRefusesInvalidActivationOperand(t *testing.T) {
+	for _, action := range []systemdAction{systemdRestart, systemdReload} {
+		for _, name := range []systemdServiceName{"", "demo.socket", "demo/path.service", "-demo.service", "*.service", systemdServiceName(strings.Repeat("x", 200) + ".service")} {
+			assertInvalidSystemdCommand(t, systemCommand{action: action, service: name})
+		}
+		assertInvalidSystemdCommand(t, systemCommand{action: action, service: "demo.service", credential: "APP_SECRET"})
+		assertInvalidSystemdCommand(t, systemCommand{action: action, service: "demo.service", input: bytes.NewReader(nil)})
+		assertInvalidSystemdCommand(t, systemCommand{action: action, service: "demo.service", output: &boundedSystemdOutput{}})
 	}
 }
 
