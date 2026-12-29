@@ -284,12 +284,19 @@ type sopsCommand struct {
 	output      io.Writer
 }
 
-func runSOPS(ctx context.Context, executable string, args []string, input []byte, ageFile, tokenFile string, allowlist []string) ([]byte, error) {
-	operations := sopsExecution{validate: platform.ValidateExecutable, makeHome: os.MkdirTemp, removeHome: os.RemoveAll, environment: sopsEnvironment, run: executeSOPSCommand}
-	return runSOPSWithOperations(ctx, executable, args, input, ageFile, tokenFile, allowlist, operations)
+type sopsCredentials struct {
+	ageFile   string
+	tokenFile string
+	allowlist []string
 }
 
-func runSOPSWithOperations(ctx context.Context, executable string, args []string, input []byte, ageFile, tokenFile string, allowlist []string, operations sopsExecution) ([]byte, error) {
+func runSOPS(ctx context.Context, executable string, args []string, input []byte, ageFile, tokenFile string, allowlist []string) ([]byte, error) {
+	operations := sopsExecution{validate: platform.ValidateExecutable, makeHome: os.MkdirTemp, removeHome: os.RemoveAll, environment: sopsEnvironment, run: executeSOPSCommand}
+	credentials := sopsCredentials{ageFile: ageFile, tokenFile: tokenFile, allowlist: allowlist}
+	return runSOPSWithOperations(ctx, executable, args, input, credentials, operations)
+}
+
+func runSOPSWithOperations(ctx context.Context, executable string, args []string, input []byte, credentials sopsCredentials, operations sopsExecution) ([]byte, error) {
 	// Cancellation must fence helper and credential preparation, not only the
 	// eventual child process start performed by CommandContext.
 	if ctx.Err() != nil {
@@ -310,7 +317,7 @@ func runSOPSWithOperations(ctx context.Context, executable string, args []string
 		return nil, fault.New(fault.Apply, "isolate SOPS identity discovery")
 	}
 	defer operations.removeHome(home)
-	env, err := operations.environment(home, ageFile, tokenFile, allowlist)
+	env, err := operations.environment(home, credentials.ageFile, credentials.tokenFile, credentials.allowlist)
 	if err != nil {
 		return nil, err
 	}

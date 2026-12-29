@@ -254,12 +254,17 @@ func resolveWorkloadGeneration(ctx context.Context, engine *resolve.Engine, requ
 	return engine.Resolve(ctx, request.id)
 }
 
-func (a application) runResolvedWorkload(ctx context.Context, engine *resolve.Engine, workload model.Workload, generation model.Generation, override []string, unlock *func() error) (int, error) {
-	return a.runResolvedWorkloadWithOperations(ctx, engine, workload, generation, override, unlock, recordPhase, platform.RunWithIO)
+type resolvedWorkloadOperations struct {
+	record func(state.Store, model.Workload, model.Generation, string) error
+	run    func(context.Context, model.Workload, model.Generation, []string, io.Reader, io.Writer, io.Writer) (int, error)
 }
 
-func (a application) runResolvedWorkloadWithOperations(ctx context.Context, engine *resolve.Engine, workload model.Workload, generation model.Generation, override []string, unlock *func() error, record func(state.Store, model.Workload, model.Generation, string) error, run func(context.Context, model.Workload, model.Generation, []string, io.Reader, io.Writer, io.Writer) (int, error)) (int, error) {
-	if err := record(engine.State, workload, generation, "resolved"); err != nil {
+func (a application) runResolvedWorkload(ctx context.Context, engine *resolve.Engine, workload model.Workload, generation model.Generation, override []string, unlock *func() error) (int, error) {
+	return a.runResolvedWorkloadWithOperations(ctx, engine, workload, generation, override, unlock, resolvedWorkloadOperations{record: recordPhase, run: platform.RunWithIO})
+}
+
+func (a application) runResolvedWorkloadWithOperations(ctx context.Context, engine *resolve.Engine, workload model.Workload, generation model.Generation, override []string, unlock *func() error, operations resolvedWorkloadOperations) (int, error) {
+	if err := operations.record(engine.State, workload, generation, "resolved"); err != nil {
 		return 0, err
 	}
 	// Only reconciliation is serialized. A child may run indefinitely while
@@ -268,7 +273,7 @@ func (a application) runResolvedWorkloadWithOperations(ctx context.Context, engi
 		return 0, err
 	}
 	*unlock = nil
-	return run(ctx, workload, generation, override, a.runner.In, a.runner.Out, a.runner.Err)
+	return operations.run(ctx, workload, generation, override, a.runner.In, a.runner.Out, a.runner.Err)
 }
 
 func (a application) completeWorkloadCommand(ctx context.Context, request workloadRequest, workload model.Workload, engine *resolve.Engine, generation model.Generation) (int, error) {

@@ -5,6 +5,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/maldous/CircularQuay/internal/fault"
@@ -72,6 +73,22 @@ func (s *syntheticWindowsService) Start(...string) error {
 	return s.startErr
 }
 
+func assertSyntheticWindowsActivationResult(t *testing.T, got, want error, operation string) {
+	t.Helper()
+	switch {
+	case want != nil:
+		if !errors.Is(got, want) {
+			t.Fatalf("activation error = %v, want %v", got, want)
+		}
+	case operation != "":
+		assertOwnedNativeWindowsFault(t, got, fault.Apply, operation)
+	default:
+		if got != nil {
+			t.Fatalf("activation error = %v, want nil", got)
+		}
+	}
+}
+
 func TestWindowsActivationSetupUsesSyntheticDependenciesAndClosesInReverseOrder(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -83,7 +100,7 @@ func TestWindowsActivationSetupUsesSyntheticDependenciesAndClosesInReverseOrder(
 	}{
 		{name: "connect failure", connect: errors.New("synthetic connect"), operation: "connect service manager", calls: []string{"connect"}},
 		{name: "open failure", open: errors.New("synthetic open"), operation: "open declared service", calls: []string{"connect", "open:synthetic", "disconnect"}},
-		{name: "restart failure", restart: errors.New("synthetic restart"), operation: "synthetic restart", calls: []string{"connect", "open:synthetic", "restart", "close", "disconnect"}},
+		{name: "restart failure", restart: errors.New("synthetic restart"), calls: []string{"connect", "open:synthetic", "restart", "close", "disconnect"}},
 		{name: "success", calls: []string{"connect", "open:synthetic", "restart", "close", "disconnect"}},
 	}
 	for _, test := range tests {
@@ -107,24 +124,9 @@ func TestWindowsActivationSetupUsesSyntheticDependenciesAndClosesInReverseOrder(
 				calls = append(calls, "restart")
 				return test.restart
 			})
-			if test.operation == "" {
-				if err != nil {
-					t.Fatalf("activateNativeWith() = %v", err)
-				}
-			} else if test.restart != nil {
-				if !errors.Is(err, test.restart) {
-					t.Fatalf("activateNativeWith() = %v, want restart error", err)
-				}
-			} else {
-				assertOwnedNativeWindowsFault(t, err, fault.Apply, test.operation)
-			}
-			if len(calls) != len(test.calls) {
+			assertSyntheticWindowsActivationResult(t, err, test.restart, test.operation)
+			if !slices.Equal(calls, test.calls) {
 				t.Fatalf("calls = %#v, want %#v", calls, test.calls)
-			}
-			for index, call := range test.calls {
-				if calls[index] != call {
-					t.Fatalf("calls = %#v, want %#v", calls, test.calls)
-				}
 			}
 		})
 	}
@@ -148,20 +150,9 @@ func TestWindowsRestartStateMachineUsesOnlySyntheticService(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			err := restartService(context.Background(), test.service)
-			if test.operation == "" {
-				if err != nil {
-					t.Fatalf("restartService() = %v", err)
-				}
-			} else {
-				assertOwnedNativeWindowsFault(t, err, fault.Apply, test.operation)
-			}
-			if len(test.service.controls) != len(test.controls) {
+			assertSyntheticWindowsActivationResult(t, err, nil, test.operation)
+			if !slices.Equal(test.service.controls, test.controls) {
 				t.Fatalf("controls = %#v, want %#v", test.service.controls, test.controls)
-			}
-			for index, command := range test.controls {
-				if test.service.controls[index] != command {
-					t.Fatalf("controls = %#v, want %#v", test.service.controls, test.controls)
-				}
 			}
 			if test.service.startCalls != test.startCalls {
 				t.Fatalf("Start calls = %d, want %d", test.service.startCalls, test.startCalls)

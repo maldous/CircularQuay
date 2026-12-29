@@ -143,7 +143,7 @@ func cliCompletionWorkloadFlowCompletionCase1(t *testing.T, phase string) {
 	t.Helper()
 	p := &cliCompletionLaunchProbe{t: t, phase: phase, refusal: fault.New(fault.Apply, "owned "+phase), app: application{runner: Runner{In: bytes.NewReader(nil), Out: io.Discard, Err: io.Discard}}}
 	p.release = p.unlock
-	code, err := p.app.runResolvedWorkloadWithOperations(context.Background(), &resolve.Engine{}, model.Workload{}, model.Generation{}, nil, &p.release, p.record, p.run)
+	code, err := p.app.runResolvedWorkloadWithOperations(context.Background(), &resolve.Engine{}, model.Workload{}, model.Generation{}, nil, &p.release, resolvedWorkloadOperations{record: p.record, run: p.run})
 	expected := map[string][]string{"record": {"record"}, "unlock": {"record", "unlock"}, "run": {"record", "unlock", "run"}}[phase]
 	wantCode := 0
 	if phase == "run" {

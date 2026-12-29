@@ -300,7 +300,16 @@ func TestCompletionCancellationAfterActualAdmission(t *testing.T) {
 		cancel()
 		return args, env, dir, err
 	}
-	code, err := runWithIOOperations(ctx, model.Workload{Command: []string{path}}, model.Generation{}, nil, nil, io.Discard, io.Discard, prepare, func(*exec.Cmd) error { t.Fatal("canceled workload reached execution"); return nil })
+	code, err := runWithIOOperations(ctx, model.Workload{Command: []string{path}}, model.Generation{}, nil,
+		workloadStreams{stdout: io.Discard, stderr: io.Discard},
+		workloadRunOperations{
+			prepare: prepare,
+			run: func(*exec.Cmd) error {
+				t.Fatal("canceled workload reached execution")
+				return nil
+			},
+		},
+	)
 	if code != 0 || !errors.Is(err, context.Canceled) {
 		t.Fatal("cancellation checkpoint changed")
 	}

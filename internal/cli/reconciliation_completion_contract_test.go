@@ -49,7 +49,7 @@ func TestCLICompletionCancellationAfterDurablePendingDoesNotActivate(t *testing.
 			t.Fatal("canceled pending receipt reached native activation")
 			return nil
 		},
-	}, store.Read, write)
+	}, targetRecords{read: store.Read, write: write})
 	cliCompletionFault(t, err, fault.Apply, "activation canceled")
 	stored, readErr := store.Read("demo")
 	if readErr != nil || result.State != "partial_pending_activation" || stored.State != result.State || stored.Targets["a"].Error != fault.Apply || !stored.Targets["a"].ActivatedAt.IsZero() {
@@ -150,7 +150,7 @@ func cliCompletionReconciliationCompletionCase1(t *testing.T, phase string) {
 			return nil
 		},
 		activate: func(context.Context, model.Target) error { t.Fatal("state admission reached activation"); return nil },
-	}, func(id string) (state.Record, error) {
+	}, targetRecords{read: func(id string) (state.Record, error) {
 		calls = append(calls, "read")
 		if id != "demo" {
 			t.Fatal("state scope changed")
@@ -159,11 +159,11 @@ func cliCompletionReconciliationCompletionCase1(t *testing.T, phase string) {
 			return state.Record{}, refusal
 		}
 		return state.Record{}, nil
-	}, func(record state.Record) error {
+	}, write: func(record state.Record) error {
 		calls = append(calls, "write")
 		cliCompletionInitialRecord(t, record)
 		return refusal
-	})
+	}})
 	want := []string{"read"}
 	if phase != "read" {
 		want = append(want, "write")
@@ -204,7 +204,7 @@ func cliCompletionReconciliationCompletionCase2(t *testing.T, phase string) {
 	_, err := reconcileTargetsWithState(context.Background(), store, workload, generation, []string{"a"}, targetOperations{project: project, activate: func(context.Context, model.Target) error {
 		t.Fatal("uncommitted receipt reached activation")
 		return nil
-	}}, func(string) (state.Record, error) { return state.Record{}, nil }, write)
+	}}, targetRecords{read: func(string) (state.Record, error) { return state.Record{}, nil }, write: write})
 	want := map[string][]string{
 		"project-receipt":    {"write:partial_resolved", "project", "write:partial_resolved"},
 		"failure-receipt":    {"write:partial_resolved", "project", "write:partial_apply_failed"},

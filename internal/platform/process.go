@@ -30,18 +30,32 @@ func Run(ctx context.Context, work model.Workload, gen model.Generation, overrid
 	return RunWithIO(ctx, work, gen, override, os.Stdin, os.Stdout, os.Stderr)
 }
 
+type workloadStreams struct {
+	stdin  io.Reader
+	stdout io.Writer
+	stderr io.Writer
+}
+
+type workloadRunOperations struct {
+	prepare func(model.Workload, model.Generation, []string) ([]string, []string, string, error)
+	run     func(*exec.Cmd) error
+}
+
 // RunWithIO permits an MCP caller to discard application output explicitly.
 // Caller-supplied blocking readers/writers need their own cancellation contract;
 // the pipe-drain bound does not contain descendants or interrupt arbitrary I/O.
 func RunWithIO(ctx context.Context, work model.Workload, gen model.Generation, override []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	return runWithIOOperations(ctx, work, gen, override, stdin, stdout, stderr, launchInputs, (*exec.Cmd).Run)
+	return runWithIOOperations(ctx, work, gen, override,
+		workloadStreams{stdin: stdin, stdout: stdout, stderr: stderr},
+		workloadRunOperations{prepare: launchInputs, run: (*exec.Cmd).Run},
+	)
 }
 
-func runWithIOOperations(ctx context.Context, work model.Workload, gen model.Generation, override []string, stdin io.Reader, stdout, stderr io.Writer, prepare func(model.Workload, model.Generation, []string) ([]string, []string, string, error), run func(*exec.Cmd) error) (int, error) {
+func runWithIOOperations(ctx context.Context, work model.Workload, gen model.Generation, override []string, streams workloadStreams, ops workloadRunOperations) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	args, env, directory, err := prepare(work, gen, override)
+	args, env, directory, err := ops.prepare(work, gen, override)
 	if err != nil {
 		return 0, err
 	}
@@ -51,12 +65,12 @@ func runWithIOOperations(ctx context.Context, work model.Workload, gen model.Gen
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Env = env
 	cmd.Dir = directory
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = streams.stdin, streams.stdout, streams.stderr
 	// A child can exit while a descendant retains its standard streams. Bound
 	// the pipe drain so that such a descriptor does not indefinitely retain the
 	// caller, but do not claim this closes or contains that descendant.
 	cmd.WaitDelay = pipeDrainWaitDelay
-	runErr := run(cmd)
+	runErr := ops.run(cmd)
 	if err := ctx.Err(); err != nil {
 		// CommandContext can surface cancellation as an ExitError after killing
 		// the immediate child. Preserve the caller's cancellation contract rather

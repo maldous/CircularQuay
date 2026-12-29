@@ -65,22 +65,17 @@ func TestSOPSOrchestrationBoundaryContractSyntheticRunnerKeepsArgumentsAndInput(
 	calls := 0
 	run := func(ctx context.Context, executable string, arguments []string, input []byte, ageFile, tokenFile string, allowlist []string) ([]byte, error) {
 		calls++
-		assertSOPSOrchestrationRequest(t, ctx, config, executable, arguments, input, ageFile, tokenFile, allowlist)
+		if ctx.Err() != nil || executable != config.SOPS || !reflect.DeepEqual(arguments, sopsDecryptArgs()) {
+			t.Fatal("orchestration changed executable selection, context or fixed decrypt arguments")
+		}
+		if string(input) != sopsOrchestrationDocument || ageFile != "" || tokenFile != "" || len(allowlist) != 0 {
+			t.Fatal("orchestration changed admitted document or discovered credentials")
+		}
 		return []byte(`{"KEY":"SYNTHETIC_VALUE"}`), nil
 	}
 	value, err := readSOPSWithRunner(context.Background(), config, model.Binding{Name: "KEY"}, run)
 	if err != nil || value.Data != "SYNTHETIC_VALUE" || value.Version != sopsVersion([]byte(sopsOrchestrationDocument)) || !value.AuditVerified || calls != 1 {
 		t.Fatalf("synthetic SOPS orchestration result changed: %#v, %v", value, err)
-	}
-}
-
-func assertSOPSOrchestrationRequest(t *testing.T, ctx context.Context, config model.Source, executable string, arguments []string, input []byte, ageFile, tokenFile string, allowlist []string) {
-	t.Helper()
-	if ctx.Err() != nil || executable != config.SOPS || !reflect.DeepEqual(arguments, sopsDecryptArgs()) {
-		t.Fatal("orchestration changed executable selection, context or fixed decrypt arguments")
-	}
-	if string(input) != sopsOrchestrationDocument || ageFile != "" || tokenFile != "" || len(allowlist) != 0 {
-		t.Fatal("orchestration changed admitted document or discovered credentials")
 	}
 }
 
@@ -104,7 +99,7 @@ func assertSOPSExecutionRefusal(t *testing.T, stage string, kind fault.Kind) {
 	t.Helper()
 	fixture := newSOPSExecutionFixture(t)
 	fixture.fail = stage
-	data, err := runSOPSWithOperations(context.Background(), fixture.executable, sopsDecryptArgs(), []byte("SYNTHETIC_INPUT"), "", "", nil, fixture.operations())
+	data, err := runSOPSWithOperations(context.Background(), fixture.executable, sopsDecryptArgs(), []byte("SYNTHETIC_INPUT"), sopsCredentials{}, fixture.operations())
 	if data != nil || !fault.Is(err, kind) || strings.Contains(err.Error(), "PRIVATE_DATA") {
 		t.Fatalf("execution refusal released output or unsafe text: %q, %v", data, err)
 	}
@@ -122,7 +117,7 @@ func TestSOPSOrchestrationBoundaryContractOutputLimitAndPositiveControl(t *testi
 			if overflow {
 				fixture.output = bytes.Repeat([]byte("x"), platform.MaxDocumentSize+1)
 			}
-			data, err := runSOPSWithOperations(context.Background(), fixture.executable, sopsDecryptArgs(), []byte("SYNTHETIC_INPUT"), "", "", nil, fixture.operations())
+			data, err := runSOPSWithOperations(context.Background(), fixture.executable, sopsDecryptArgs(), []byte("SYNTHETIC_INPUT"), sopsCredentials{}, fixture.operations())
 			assertSOPSExecutionOutput(t, data, err, overflow)
 			fixture.assertHomeLifetime(t, true)
 		})

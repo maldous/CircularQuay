@@ -17,6 +17,11 @@ type targetOperations struct {
 	activate func(context.Context, model.Target) error
 }
 
+type targetRecords struct {
+	read  func(string) (state.Record, error)
+	write func(state.Record) error
+}
+
 func selectedTargets(w model.Workload, target string) ([]string, error) {
 	if target != "" {
 		if _, ok := w.Targets[target]; !ok {
@@ -36,14 +41,14 @@ func selectedTargets(w model.Workload, target string) ([]string, error) {
 // stores and cannot form a distributed transaction. No service is transitioned
 // until every selected projection has succeeded and its receipt is durable.
 func reconcileTargets(ctx context.Context, s state.Store, w model.Workload, g model.Generation, ids []string, operations targetOperations) (record state.Record, err error) {
-	return reconcileTargetsWithState(ctx, s, w, g, ids, operations, s.Read, s.Write)
+	return reconcileTargetsWithState(ctx, s, w, g, ids, operations, targetRecords{read: s.Read, write: s.Write})
 }
 
-func reconcileTargetsWithState(ctx context.Context, s state.Store, w model.Workload, g model.Generation, ids []string, operations targetOperations, read func(string) (state.Record, error), write func(state.Record) error) (record state.Record, err error) {
+func reconcileTargetsWithState(ctx context.Context, s state.Store, w model.Workload, g model.Generation, ids []string, operations targetOperations, records targetRecords) (record state.Record, err error) {
 	ctx, complete := observability.Start(ctx, observability.Operation{Phase: observability.PhaseProjection, ProviderKind: "none"})
 	defer func() { complete(observability.OutcomeForError(err)) }()
 	record = generationRecord(w, g, "resolved")
-	previous, err := read(g.Workload)
+	previous, err := records.read(g.Workload)
 	if err != nil {
 		return record, err
 	}
@@ -53,10 +58,10 @@ func reconcileTargetsWithState(ctx context.Context, s state.Store, w model.Workl
 	for _, id := range ids {
 		record.Targets[id] = state.TargetRecord{State: "resolved", Generation: record.Generation, Current: true}
 	}
-	if err = write(record); err != nil {
+	if err = records.write(record); err != nil {
 		return record, err
 	}
-	reconciler := targetReconciler{store: s, workload: w, generation: g, record: &record, operations: operations, complete: selectionComplete, write: write}
+	reconciler := targetReconciler{store: s, workload: w, generation: g, record: &record, operations: operations, complete: selectionComplete, write: records.write}
 	if err = reconciler.projectAll(ctx, ids); err != nil {
 		return record, err
 	}
@@ -64,7 +69,7 @@ func reconcileTargetsWithState(ctx context.Context, s state.Store, w model.Workl
 		return record, err
 	}
 	record.State = reconciler.phase(completedPhase(w, ids))
-	return record, write(record)
+	return record, records.write(record)
 }
 
 func retainedTargets(previous map[string]state.TargetRecord, capacity int) map[string]state.TargetRecord {
