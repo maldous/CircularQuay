@@ -5,9 +5,10 @@ import { browser } from '../../web/coverage-dom-fixture.test.mjs';
 
 let sequence = 0;
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
-async function fixture(t, { reduced = false, failImages = false, sparse = false, malformedVariants = false } = {}) {
+async function fixture(t, { reduced = false, failImages = false, sparse = false, malformedVariants = false, fontsAvailable = true } = {}) {
   const html = sparse ? '<section class="journey"><div class="ecosystem"></div></section>' : await readFile(new URL('./index.html', import.meta.url), 'utf8');
   const x = browser(t, { html }); const root = x.document.documentElement; root.lang = 'en'; root.dataset.reducedMotion = String(reduced);
+  if (!fontsAvailable) delete x.document.fonts;
   if (failImages) x.document.imageFailures.add('*');
   const ecosystem = x.document.querySelector('.ecosystem'); ecosystem.rect = rect(0, 0, 1000, 600);
   if (malformedVariants) {
@@ -124,6 +125,15 @@ test('optional absent presentation nodes do not invent a provider action or requ
   const x = await fixture(t, { sparse: true, reduced: true });
   assert.equal(x.root.dataset.layoutReady, 'true'); assert.equal(x.root.dataset.playing, 'false');
   assert.equal(x.document.querySelector('.flow-marker'), null); assert.equal(x.sources.length, 0);
+});
+
+test('a static landing scene remains ready when the browser has no Fonts API', async t => {
+  const x = await fixture(t, { sparse: true, reduced: true, fontsAvailable: false });
+  assert.equal(x.document.fonts, undefined);
+  assert.equal(x.root.dataset.layoutReady, 'true');
+  assert.equal(x.document.querySelector('.journey').getAttribute('aria-busy'), 'false');
+  assert.equal(x.root.dataset.playing, 'false');
+  assert.equal(x.sources.length, 0);
 });
 
 test('malformed retained variant metadata falls back without preventing the synthetic scene', async t => {
