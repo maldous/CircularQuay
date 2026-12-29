@@ -211,3 +211,25 @@ test('reopening a completed search sends Enter to the newly selected row', async
   list.children[1].click();
   assert.equal(x.location.href, second);
 });
+
+test('only the current search may navigate or move the active row', async t => {
+  const x = browser(t, { html: searchMarkup });
+  globalThis.fetch = publicHelpFetcher([]);
+  await load('header-search.js');
+  const input = x.document.querySelector('#site-search');
+  const form = x.document.querySelector('form');
+  for (const action of ['submit', 'Enter', 'ArrowUp']) {
+    x.location.href = '/before';
+    input.value = 'TypeScript';
+    x.event(input, 'input');
+    if (action === 'submit') x.event(form, 'submit');
+    else x.event(input, 'keydown', { key: action });
+    input.value = 'policy';
+    x.event(input, 'input');
+    x.event(input, 'keydown', { key: 'ArrowDown' });
+    await suggestions(x);
+    await x.drain();
+    assert.equal(x.location.href, '/before', action);
+    assert.equal(input.getAttribute('aria-activedescendant'), 'site-search-option-0');
+  }
+});

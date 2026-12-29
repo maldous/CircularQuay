@@ -75,7 +75,7 @@ function initialise() {
     showPopup();
     status.textContent = results.length ? `${results.length} suggestions available.` : 'No matching guides or documentation.';
   };
-  const search = async () => {
+  const search = async onResults => {
     // Reopening suggestions supersedes a previous Tab completion.
     clearTimeout(timer);
     completed = null;
@@ -88,7 +88,10 @@ function initialise() {
     try {
       const [help, guides] = await Promise.all([store.search(query), Promise.resolve(documentationSuggestions(query))]);
       if (current !== request) return;
-      results = mergeSuggestions(help, guides); render();
+      results = mergeSuggestions(help, guides);
+      render();
+      // Consume the intent while this request still owns the results.
+      if (results.length) onResults?.();
     } catch {
       if (current !== request) return;
       results = []; list.replaceChildren(); showPopup(); status.textContent = 'Search is unavailable. Try typing again.';
@@ -96,14 +99,26 @@ function initialise() {
   };
   const open = index => { const item = typeof index === 'object' ? index : results[index < 0 ? 0 : index]; if (item) location.href = item.href; };
   const invalidateForInput = () => { request++; clearTimeout(timer); results = []; completed = null; tabCompletion = false; close(); };
+  const submit = event => {
+    event.preventDefault();
+    if (completed) open(completed);
+    else if (results.length) open(active);
+    else void search(() => open(0));
+  };
   input.addEventListener('input', () => { invalidateForInput(); if (input.value.trim()) timer = setTimeout(search, 100); else status.textContent = ''; });
   input.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); results = []; completed = null; close({ invalidate: true }); status.textContent = ''; return; }
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (results.length && !popup.hidden) setActive(active + (event.key === 'ArrowDown' ? 1 : -1)); else void search().then(() => { if (results.length) setActive(event.key === 'ArrowDown' ? 0 : results.length - 1); }).catch(() => {}); return; }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const down = event.key === 'ArrowDown';
+      if (results.length && !popup.hidden) setActive(active + (down ? 1 : -1));
+      else void search(() => setActive(down ? 0 : results.length - 1));
+      return;
+    }
     if (event.key === 'Tab' && !event.shiftKey && !popup.hidden && results.length && !tabCompletion) { event.preventDefault(); completed = results[active < 0 ? 0 : active]; input.value = completed.title; tabCompletion = true; close(); return; }
-    if (event.key === 'Enter') { event.preventDefault(); clearTimeout(timer); if (completed) open(completed); else if (results.length) open(active); else void search().then(() => { if (results.length) open(0); }).catch(() => {}); }
+    if (event.key === 'Enter') submit(event);
   });
-  form.addEventListener('submit', event => { event.preventDefault(); if (completed) open(completed); else if (results.length) open(active); else void search().then(() => { if (results.length) open(0); }).catch(() => {}); });
+  form.addEventListener('submit', submit);
   list.addEventListener('mousemove', event => { const option = event.target.closest('[data-index]'); if (option) setActive(Number(option.dataset.index)); });
   list.addEventListener('pointerdown', event => { if (event.target.closest('[data-index]')) event.preventDefault(); });
   list.addEventListener('click', event => { const option = event.target.closest('[data-index]'); if (option) open(Number(option.dataset.index)); });
