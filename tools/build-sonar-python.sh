@@ -1,15 +1,86 @@
 #!/usr/bin/env bash
 # Build only the selected upstream community analyzer in task-owned CI state.
 # The JAR stays outside uploaded evidence; keep upstream tests and notices intact.
-set -euo pipefail
-umask 077
 # Emit only fixed stage labels and exit codes, never commands, paths or environment.
-analyzer_stage=arguments
 analyzer_preflight_stage() {
   analyzer_stage=$1
   printf 'sonar-analyzer-stage:%s\n' "$analyzer_stage" >&2 || :
 }
-trap 'analyzer_status=$?; printf "sonar-analyzer-error:stage=%s,status=%d\n" "$analyzer_stage" "$analyzer_status" >&2 || :; exit "$analyzer_status"' ERR
+
+readonly maven_release_path='maven/maven-3/3.9.16/binaries/apache-maven-3.9.16-bin.tar.gz'
+readonly maven_archive_limit=20000000
+readonly maven_archive_sha256=80ffca22aed9e8b9713a232f3394fd81d7f20322df75efdb2b047dbd3e3a23bb
+readonly maven_archive_sha512=831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6
+
+maven_request() {
+  local url=$1 partial=$2 status=0 http
+  # Disable user curl settings and require an exact response from the named HTTPS origin.
+  http="$(curl --disable --proto '=https' --max-redirs 0 --connect-timeout 15 --max-time 180 \
+    --max-filesize "$maven_archive_limit" --fail --silent --write-out '%{http_code}' \
+    --output "$partial" -- "$url" 2>/dev/null)" || status=$?
+  case "$status:$http" in
+    0:200) return 0 ;;
+    # Curl status 22 with 404 covers a version no longer present on the CDN.
+    22:404) return 2 ;;
+    # Resolution, connection and timeout failures allow one fixed archive attempt.
+    5:000|6:000|7:000|28:000|28:200|52:000|55:000|55:200|56:000|56:200) return 2 ;;
+    *) return 1 ;;
+  esac
+}
+
+maven_download() {
+  local partial=$1 status=0
+  maven_request "https://dlcdn.apache.org/$maven_release_path" "$partial" || status=$?
+  if (( status == 0 )); then
+    return 0
+  fi
+  rm -f -- "$partial" 2>/dev/null || return 1
+  if (( status != 2 )); then
+    return 1
+  fi
+  analyzer_preflight_stage maven-archive-fallback
+  maven_request "https://archive.apache.org/dist/$maven_release_path" "$partial"
+}
+
+maven_verify_archive() {
+  local file=$1 expected_sha256=$2 expected_sha512=$3 bytes
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  bytes="$(stat -c %s -- "$file" 2>/dev/null)" || return 1
+  [[ "$bytes" =~ ^[1-9][0-9]{0,7}$ ]] && (( bytes <= maven_archive_limit )) || return 1
+  printf '%s  %s\n' "$expected_sha256" "$file" | sha256sum --check --status - 2>/dev/null &&
+    printf '%s  %s\n' "$expected_sha512" "$file" | sha512sum --check --status - 2>/dev/null
+}
+
+maven_acquire_archive() {
+  local archive=$1 partial
+  partial="$(mktemp -- "$archive.partial.XXXXXXXX" 2>/dev/null)" || return 1
+  if ! maven_download "$partial"; then
+    rm -f -- "$partial" 2>/dev/null || :
+    return 1
+  fi
+  analyzer_preflight_stage maven-archive-digest
+  # A transported but unverified file is never retried through another origin.
+  if ! maven_verify_archive "$partial" "$maven_archive_sha256" "$maven_archive_sha512" ||
+    ! mv -- "$partial" "$archive" 2>/dev/null; then
+    rm -f -- "$partial" 2>/dev/null || :
+    return 1
+  fi
+}
+
+# Offline fixture tests source the acquisition helpers without starting the build.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
+
+set -euo pipefail
+umask 077
+analyzer_stage=arguments
+analyzer_error() {
+  local status=$1
+  printf 'sonar-analyzer-error:stage=%s,status=%d\n' "$analyzer_stage" "$status" >&2 || :
+  exit "$status"
+}
+trap 'analyzer_error "$?"' ERR
 analyzer_preflight_stage arguments
 test "$#" = 3 || { printf 'sonar-analyzer-error:stage=arguments,status=2\n' >&2 || :; exit 2; }
 build_root=$1
@@ -49,11 +120,7 @@ analyzer_preflight_stage timing-tool
 test -x /usr/bin/time
 archive="$build_root/maven.tar.gz"
 analyzer_preflight_stage maven-download
-curl --connect-timeout 15 --max-time 180 --max-filesize 20000000 --fail --silent --show-error --location \
-  https://archive.apache.org/dist/maven/maven-3/3.9.16/binaries/apache-maven-3.9.16-bin.tar.gz \
-  --output "$archive"
-analyzer_preflight_stage maven-archive-digest
-printf '%s  %s\n' 80ffca22aed9e8b9713a232f3394fd81d7f20322df75efdb2b047dbd3e3a23bb "$archive" | sha256sum -c -
+maven_acquire_archive "$archive"
 analyzer_preflight_stage maven-extraction
 tar -xzf "$archive" -C "$build_root"
 maven="$build_root/apache-maven-3.9.16/bin/mvn"
@@ -81,7 +148,7 @@ test -s "$source_root/LICENSE.txt"
 analyzer_preflight_stage build-input-record
 {
   printf 'upstream_commit=2c1b711f17649326a2a66651a87d1136e728f403\nupstream_tree=dbf8eabc4ff128712c66eed25b19ea2805148a18\n'
-  printf 'maven_archive_sha256=80ffca22aed9e8b9713a232f3394fd81d7f20322df75efdb2b047dbd3e3a23bb\n'
+  printf 'maven_archive_sha256=%s\nmaven_archive_sha512=%s\n' "$maven_archive_sha256" "$maven_archive_sha512"
   "$JAVA_HOME/bin/java" -version 2>&1
   env -i PATH="$build_path" JAVA_HOME="$JAVA_HOME" HOME="$build_root/home" TMPDIR="$build_root/tmp" MAVEN_SKIP_RC=true MAVEN_OPTS="-Duser.home=$build_root/home -Djava.io.tmpdir=$build_root/tmp" "$maven" -version
   env -i PATH="$build_path" JAVA_HOME="$JAVA_HOME" HOME="$build_root/home" TMPDIR="$build_root/tmp" LANG=C.UTF-8 IS_COMMUNITY=true MAVEN_SKIP_RC=true MAVEN_OPTS="-Duser.home=$build_root/home -Djava.io.tmpdir=$build_root/tmp" \

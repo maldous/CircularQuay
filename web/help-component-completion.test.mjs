@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import { browser, Element, publicHelpFetcher } from './coverage-dom-fixture.test.mjs';
 import { helpRelease } from './help-release.js';
 import * as contract from './help-contract.js';
@@ -180,6 +181,120 @@ test('actual launcher topic/schema keyboard routes use public assets only and re
   x.document.querySelector('#help-launcher').click(); await x.drain(); assert.equal(dialog.open, true); assert.ok(requests.every(row => !row.path.includes('SECRET'))); dialog.close();
 });
 
+async function localHelpLauncher(t, html, { hash = '#/configuration', failFirstImport = false } = {}) {
+  const x = browser(t, { html, hash });
+  const requests = [];
+  globalThis.fetch = publicHelpFetcher(requests);
+  // The real viewer retains its dialog and opener. Give each document its own instance.
+  const instance = ++sequence;
+  const entry = new URL(`./help-launcher.js?owned-launcher=${instance}`, import.meta.url);
+  const viewer = new URL(`./help.js?owned-viewer=${instance}`, import.meta.url);
+  let attempts = 0;
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === entry.href && specifier === './help.js') {
+        attempts++;
+        if (failFirstImport && attempts === 1) throw new Error('Synthetic module unavailable');
+        return nextResolve(viewer.href, context);
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  x.beforeRestore(() => hooks.deregister());
+
+  const { installHelp } = await import(entry.href);
+  installHelp();
+  return { x, requests, importCount: () => attempts };
+}
+
+async function checkHelpDestination(x, selector, action, topic) {
+  const opener = x.document.querySelector(selector);
+  opener.focus();
+  if (action === 'F1') {
+    const event = x.event(x.document, 'keydown', { key: 'F1' });
+    assert.equal(event.defaultPrevented, true);
+  } else {
+    opener.click();
+  }
+  await x.until(() => !!x.document.querySelector('.help-dialog[open] .help-body'));
+  const dialog = x.document.querySelector('.help-dialog');
+  assert.equal(dialog.querySelector('.help-page-link').href, `/help.html#${topic}`);
+  // Only guides appear in the initial browse list. F1 can open a schema article directly.
+  if (!topic.startsWith('control-')) {
+    const selected = dialog.querySelectorAll('[aria-current="page"]');
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].dataset.topic, topic);
+    assert.equal(dialog.querySelector('.help-article h2').textContent, selected[0].querySelector('strong').textContent);
+  }
+  assert.equal(x.document.activeElement, dialog.querySelector('#help-query'));
+  dialog.querySelector('[data-help-close]').click();
+  assert.equal(dialog.open, false);
+  assert.equal(x.document.activeElement, opener);
+  assert.deepEqual(x.writes, []);
+}
+
+test('help topic fallback opens the start guide after navigating to an unknown page', async t => {
+  const { x } = await localHelpLauncher(t);
+  await checkHelpDestination(x, '#help-launcher', 'click', 'policy');
+  x.location.hash = '#/unlisted';
+  await checkHelpDestination(x, '#help-launcher', 'click', 'start');
+});
+
+test('help topic fallback keeps the explicit guide when F1 receives an invalid schema hint', async t => {
+  const { x } = await localHelpLauncher(t, `
+    <button id="field" data-help-topic="support" data-help-schema="/sources/{id}">Field</button>
+    <button id="other" data-help-topic="support" data-help-schema="invalid hint">Other</button>`);
+  await checkHelpDestination(x, '#field', 'F1', 'control-schema-sources-id-3c194d1c2858');
+  await checkHelpDestination(x, '#other', 'F1', 'support');
+});
+
+test('help topic fallback uses the page guide when a clicked help topic is empty', async t => {
+  const { x } = await localHelpLauncher(t, `
+    <button id="support" data-help-topic="support">Support</button>
+    <button id="page" data-help-topic="">Page help</button>`);
+  await checkHelpDestination(x, '#support', 'click', 'support');
+  await checkHelpDestination(x, '#page', 'click', 'policy');
+});
+
+test('help topic fallback uses the page guide for F1 on a field without a topic', async t => {
+  const { x } = await localHelpLauncher(t, `
+    <button id="support" data-help-topic="support">Support</button>
+    <input id="draft" value="Keep this draft">`);
+  await checkHelpDestination(x, '#support', 'F1', 'support');
+  await checkHelpDestination(x, '#draft', 'F1', 'policy');
+  assert.equal(x.document.querySelector('#draft').value, 'Keep this draft');
+});
+
+test('the local help launcher recovers from an unavailable module and restores focus', async t => {
+  const { x, requests, importCount } = await localHelpLauncher(t,
+    '<input id="draft" value="Keep this draft">', { hash: '#/landing', failFirstImport: true });
+  const launcher = x.document.querySelector('#help-launcher');
+  const status = x.document.querySelector('#help-launcher-status');
+  const draft = x.document.querySelector('#draft');
+  launcher.focus();
+  launcher.click();
+  await x.until(() => status.textContent.includes('Help could not load'));
+  assert.equal(status.getAttribute('role'), 'status');
+  assert.match(status.textContent, /Try Help & search again/);
+  assert.equal(launcher.disabled, false);
+  assert.equal(x.document.querySelector('.help-dialog'), null);
+  assert.deepEqual(requests, []);
+
+  launcher.click();
+  await x.until(() => !!x.document.querySelector('.help-dialog .help-body'));
+  const dialog = x.document.querySelector('.help-dialog');
+  assert.equal(importCount(), 2);
+  assert.equal(dialog.open, true);
+  assert.equal(status.textContent, '');
+  assert.equal(launcher.disabled, false);
+  dialog.querySelector('[data-help-close]').click();
+  assert.equal(dialog.open, false);
+  assert.equal(x.document.activeElement, launcher);
+  assert.equal(x.document.querySelector('#draft'), draft);
+  assert.equal(draft.value, 'Keep this draft');
+  assert.deepEqual(x.writes, []);
+});
+
 test('standalone help entry binds only validated topics and client-help adapter preserves static fetch options', async t => {
   const x = browser(t, { html: '<main id="help-page"></main>', hash: '#policy' }); const requests = []; globalThis.fetch = publicHelpFetcher(requests);
   await load('help-page.js'); const root = x.document.querySelector('#help-page'); await x.until(() => !!root.querySelector('.help-body')); assert.equal(root.lang, 'en'); assert.equal(root.querySelector('.help-page-link'), null);
@@ -223,6 +338,44 @@ test('remaining closed help contract discriminants reject malformed bounded reco
   assert.throws(() => contract.validateHelpCatalog(mismatchedArticle, manifest.contentVersion),
     /unavailable or incompatible/);
   assert.equal(manifest.contentVersion, helpRelease.contentVersion);
+});
+
+test('the manifest validator refuses a generated release with an inconsistent source pin', async () => {
+  const manifest = JSON.parse(await readFile(new URL('./help/generated/manifest.json', import.meta.url)));
+  assert.equal(contract.validateHelpManifest(manifest), manifest);
+  const entry = new URL(`./help-contract.js?owned-mismatched-release=${++sequence}`, import.meta.url);
+  const release = JSON.stringify({ ...helpRelease, sourceSha256: '0'.repeat(64) });
+  const fixture = 'data:text/javascript,' + encodeURIComponent(`export const helpRelease = Object.freeze(${release});`);
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === entry.href && specifier === './help-release.js') {
+        return nextResolve(fixture, context);
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  let rejectedRelease;
+  try {
+    rejectedRelease = await import(entry.href);
+  } finally {
+    hook.deregister();
+  }
+  assert.throws(() => rejectedRelease.validateHelpManifest(manifest), /unavailable or incompatible/);
+});
+
+test('the postings validator enforces its aggregate entry limit across individually valid terms', () => {
+  const contentVersion = helpRelease.contentVersion;
+  const documents = Array.from({ length: 1000 }, (_, index) => ({ id: `guide-${index}` }));
+  const documentIds = documents.map(document => document.id);
+  // Share the immutable-by-convention fixture rows across terms to keep the
+  // direct in-memory contract test small. Each term still contains 1000 entries.
+  const entries = documents.map((_, index) => [index, 1]);
+  const postings = Object.fromEntries(documents.map((_, index) => [`term${index}`, entries]));
+  const atLimit = { contentVersion, documentIds, postings };
+  assert.equal(contract.validateHelpPostings(atLimit, contentVersion, documents), atLimit);
+  const beyondLimit = { ...atLimit, postings: { ...postings, overflow: [[0, 1]] } };
+  assert.throws(() => contract.validateHelpPostings(beyondLimit, contentVersion, documents),
+    /unavailable or incompatible/);
 });
 
 test('postings fallback fields, exact/prefix intersections and result caps retain deterministic public ranking', () => {

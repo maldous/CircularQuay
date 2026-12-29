@@ -71,6 +71,49 @@ test('actual documentation reader normalizes a retained repository path before p
   assert.match(x.document.querySelector('.document-provenance a').href, /^https:\/\/github\.com\/maldous\/CircularQuay\/blob\//);
 });
 
+test('a documentation module mismatch shows the recovery message and the next document receives focus', async t => {
+  const next = documentation.documents.find(item => item.id === 'docs-architecture');
+  const unavailable = documentation.documents.find(item => item.id !== next.id);
+  const originalModule = unavailable.module;
+  unavailable.module = next.module;
+  t.after(() => { unavailable.module = originalModule; });
+  const x = browser(t, { html: markup, hash: `#doc=${unavailable.id}` });
+  await import(`./explore.js?owned-reader-error=${++sequence}`);
+  const status = x.document.querySelector('#document-status');
+  const content = x.document.querySelector('#document-content');
+  await x.until(() => status.dataset.state === 'error');
+  assert.equal(status.hidden, false);
+  assert.match(status.textContent, /Choose another document or return to the topic overview/);
+  assert.equal(content.hidden, true);
+  assert.equal(x.document.querySelector('#contents-list').children.length, 0);
+
+  x.location.hash = `#doc=${next.id}`;
+  x.event(x.window, 'hashchange');
+  await x.until(() => status.hidden);
+  const heading = content.querySelector('h1');
+  assert.equal(heading.textContent, 'Architecture and trust boundaries');
+  assert.equal(content.hidden, false);
+  assert.equal(x.document.activeElement, heading);
+});
+
+test('documentation provenance displays the normalized HTTPS repository and the local snapshot notice', async t => {
+  const originalRepository = documentation.repository;
+  documentation.repository = 'https://github.com/maldous/CircularQuay.git/';
+  t.after(() => { documentation.repository = originalRepository; });
+  const item = documentation.documents.find(document => document.id === 'docs-architecture');
+  const x = browser(t, { html: markup, hash: `#doc=${item.id}` });
+  await import(`./explore.js?owned-source-link=${++sequence}`);
+  await x.until(() => x.document.querySelector('#document-status').hidden);
+
+  const revision = documentation.sourceFreezeManifestSha256.slice(0, 12);
+  assert.match(x.document.querySelector('#rail-revision').textContent, /Local working-tree snapshot/);
+  assert.ok(x.document.querySelector('#revision-stamp').textContent.includes(revision));
+  assert.equal(x.document.querySelector('#repository-link').href, 'https://github.com/maldous/CircularQuay/tree/feature%2Finitial-implementation');
+  const source = x.document.querySelector('.document-provenance a');
+  assert.equal(source.href, `https://github.com/maldous/CircularQuay/blob/feature%2Finitial-implementation/${item.path}`);
+  assert.equal(source.textContent, 'Repository source (may differ from this local snapshot)');
+});
+
 test('actual gesture module wires document events, keeps one navigation and clears interrupted/expired gestures', async t => {
   const x = browser(t); const paths = []; x.window.location.assign = path => paths.push(path); await import(`./landing-navigation.js?owned-events=${++sequence}`); const target = x.document.querySelector('#app');
   x.event(x.document, 'touchstart', { target, touches: [{ clientX: 10, clientY: 100 }] }); x.event(x.document, 'touchcancel'); x.event(x.document, 'touchend', { changedTouches: [{ clientX: 10, clientY: 0 }] }); assert.deepEqual(paths, []);

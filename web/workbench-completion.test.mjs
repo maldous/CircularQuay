@@ -27,6 +27,44 @@ test('workbench seeds only synthetic rows and renders empty, locked and conflict
   x.window.dispatchEvent({ type: 'pagehide' });
 });
 
+test('the workbench status filter composes with search and preserves the displayed draft', t => {
+  const x = fixture(t, [
+    row({ name: 'REGION_DEFAULT' }),
+    row({ id: 'conflict', name: 'REGION_CONFLICT', origin: 'Conflicting group defaults' }),
+    row({ id: 'locked', name: 'TIMEZONE', origin: 'Organization locked', inherited: 'UTC' }),
+  ]);
+  const saved = copy(x.state.workbench);
+  const policy = copy(x.state.policy);
+  const visibleNames = () => [...x.root.querySelectorAll('#wb-grid .wb-variable')].map(button => button.textContent);
+  const filter = value => {
+    const control = x.select('#wb-filter');
+    control.value = value;
+    x.event(control, 'change');
+  };
+
+  x.input('name', 'UNSAVED_REGION');
+  filter('Conflicts');
+  assert.deepEqual(visibleNames(), ['REGION_CONFLICT']);
+  assert.equal(x.select('#wb-grid tbody .badge').textContent, 'Needs attention');
+  assert.equal(x.select('input[name="name"]').value, 'UNSAVED_REGION');
+
+  filter('Inherited locks');
+  assert.deepEqual(visibleNames(), ['TIMEZONE']);
+  assert.equal(x.select('#wb-grid tbody .badge').textContent, 'Locked');
+  const search = x.select('#wb-search');
+  search.value = 'region';
+  x.event(search, 'input');
+  assert.deepEqual(visibleNames(), []);
+  assert.match(x.select('#wb-grid .empty').textContent, /adjust filters/);
+
+  filter('All');
+  assert.deepEqual(visibleNames(), ['REGION_DEFAULT', 'REGION_CONFLICT']);
+  assert.equal(x.select('input[name="name"]').value, 'UNSAVED_REGION');
+  assert.deepEqual(x.state.workbench, saved);
+  assert.deepEqual(x.state.policy, policy);
+  assert.deepEqual(x.saves, []);
+});
+
 test('every reachable validation denial preserves the prior complete generation and native policy', t => {
   const cases = [
     [{ name: 'bad-name' }, /invalid variable name/], [{ name: '' }, /invalid variable name/],

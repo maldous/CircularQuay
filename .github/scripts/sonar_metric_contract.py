@@ -11,8 +11,11 @@ from decimal import Decimal
 from typing import Any, NamedTuple
 
 MAX_INPUT_BYTES = 64 << 10
+MAX_BREAKDOWN_BYTES = 8 << 20
 PERCENT = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 COUNT = re.compile(r"0|[1-9][0-9]*")
+SOURCE_ID = re.compile(r"[0-9a-f]{40}")
+ANALYSIS_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 INVALID_EVIDENCE = "sonar-metric-evidence-invalid"
 ARGUMENT_STAGE = "sonar-metric-stage-arguments-refused"
 READ_STAGE = "sonar-metric-stage-read-refused"
@@ -92,9 +95,14 @@ def metric_index(document: Any) -> dict[str, dict[str, Any]]:
 
 def validate_count(measure: dict[str, Any]) -> None:
     """Validate optional count shape without replacing the separate issue gates."""
-    value = measure.get("value")
-    require("period" not in measure and isinstance(value, str))
+    require("period" not in measure)
+    exact_count(measure.get("value"))
+
+
+def exact_count(value: Any) -> int:
+    require(isinstance(value, str))
     require(len(value) <= 32 and COUNT.fullmatch(value) is not None)
+    return int(value)
 
 
 def percentage(measure: dict[str, Any], on_new_code: bool) -> Decimal:
@@ -128,27 +136,88 @@ def family_failure(measures: dict[str, dict[str, Any]], family: Family) -> str |
     return None
 
 
-def evaluate_metrics(data: bytes) -> tuple[str, ...]:
-    """Return fixed failure codes; an empty tuple requires all four strict metrics."""
+def decode_evidence(data: bytes, maximum: int) -> Any:
+    require(isinstance(data, bytes) and 0 < len(data) <= maximum)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=reject_constant)
+
+
+def coverage_breakdown(data: bytes) -> dict[str, Any]:
+    """Admit only the complete project/file receipt from the fenced readback."""
+    document = decode_evidence(data, MAX_BREAKDOWN_BYTES)
+    require(isinstance(document, dict))
+    require(document.get("schema") == "cq-sonar-coverage-breakdown/1" and document.get("status") == "complete")
+    for name, pattern in (("revision", SOURCE_ID), ("tree", SOURCE_ID), ("analysis_id", ANALYSIS_ID)):
+        value = document.get(name)
+        require(isinstance(value, str) and pattern.fullmatch(value) is not None)
+    total = document.get("indexed_files")
+    files = document.get("files")
+    require(type(total) is int and 1 <= total <= 4000 and isinstance(files, list) and len(files) == total)
+    require(type(document.get("public_tracked_files")) is int and document["public_tracked_files"] == total)
+    require(type(document.get("untracked_indexed_files")) is int and document["untracked_indexed_files"] == 0)
+    require(type(document.get("pages")) is int and document["pages"] == (total + 499) // 500)
+    require(isinstance(document.get("project"), dict))
+    return document
+
+
+def exact_coverage_counts(project: dict[str, Any], prefix: str) -> tuple[int, int] | None:
+    required = tuple(project.get(prefix + name) for name in (
+        "lines_to_cover", "uncovered_lines", "conditions_to_cover",
+    ))
+    if any(value is None for value in required):
+        return None
+    lines, missed_lines, conditions = map(exact_count, required)
+    uncovered_conditions = project.get(prefix + "uncovered_conditions")
+    if uncovered_conditions is None and conditions != 0:
+        return None
+    missed_conditions = 0 if uncovered_conditions is None else exact_count(uncovered_conditions)
+    require(lines + conditions > 0 and missed_lines <= lines and missed_conditions <= conditions)
+    return lines + conditions, missed_lines + missed_conditions
+
+
+def exact_coverage_failure(
+    data: bytes | None, measures: dict[str, dict[str, Any]], family: Family,
+) -> str | None:
+    if data is None:
+        return family.missing
     try:
-        require(isinstance(data, bytes) and 0 < len(data) <= MAX_INPUT_BYTES)
-        document = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=reject_constant)
-        measures = metric_index(document)
+        document = coverage_breakdown(data)
+        project = document["project"]
+        overall = exact_coverage_counts(project, "")
+        new_code = exact_coverage_counts(project, "new_")
+        if overall is None or new_code is None or any(project.get(name) is None for name in family.metrics):
+            return family.missing
+        for name in family.metrics:
+            require(percentage({"value": project[name]}, False) == percentage(measures[name], name.startswith("new_")))
+        total, missed = overall
+        weighted = document.get("weighted_counts")
+        require(isinstance(weighted, dict) and type(weighted.get("total")) is int and type(weighted.get("covered")) is int)
+        require(weighted["total"] == total and weighted["covered"] == total - missed)
+    except (ValueError, RecursionError):
+        return family.invalid
+    return family.failed if missed or new_code[1] else None
+
+
+def evaluate_metrics(data: bytes, breakdown: bytes | None) -> tuple[str, ...]:
+    """Return fixed failure codes for the strict percentages and exact coverage."""
+    try:
+        measures = metric_index(decode_evidence(data, MAX_INPUT_BYTES))
     except (ValueError, RecursionError):
         return (INVALID_EVIDENCE,)
-    failures = [family_failure(measures, family) for family in FAMILIES]
+    coverage, duplication = FAMILIES
+    coverage_failure = family_failure(measures, coverage) or exact_coverage_failure(breakdown, measures, coverage)
+    failures = (coverage_failure, family_failure(measures, duplication))
     return tuple(code for code in failures if code is not None)
 
 
-def read_evidence(path: str) -> bytes:
+def read_evidence(path: str, maximum: int = MAX_INPUT_BYTES) -> bytes:
     """Read one bounded regular Linux workflow file without following its final link."""
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as stream:
         before = os.fstat(stream.fileno())
-        require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= MAX_INPUT_BYTES)
-        data = stream.read(MAX_INPUT_BYTES + 1)
+        require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= maximum)
+        data = stream.read(maximum + 1)
         after = os.fstat(stream.fileno())
-        require(len(data) == before.st_size and len(data) <= MAX_INPUT_BYTES)
+        require(len(data) == before.st_size and len(data) <= maximum)
         require((before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns))
     return data
 
@@ -158,12 +227,16 @@ def main(arguments: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if arguments is None else arguments
     failures = (INVALID_EVIDENCE,)
     stage = ARGUMENT_STAGE
-    if len(arguments) == 1:
+    if len(arguments) == 2:
         stage = READ_STAGE
         try:
             data = read_evidence(arguments[0])
             stage = SCHEMA_STAGE
-            failures = evaluate_metrics(data)
+            try:
+                breakdown = read_evidence(arguments[1], MAX_BREAKDOWN_BYTES)
+            except (OSError, ValueError):
+                breakdown = None
+            failures = evaluate_metrics(data, breakdown)
         except (OSError, ValueError):
             failures = (INVALID_EVIDENCE,)
     for code in failures:

@@ -171,13 +171,13 @@ class SonarCoverageContracts(unittest.TestCase):
         ]}}
         encoded = json.dumps(document, separators=(",", ":")).encode()
         expected = ("sonar-coverage-evidence-missing", "sonar-duplication-evidence-missing")
-        self.assertEqual(expected, METRICS.evaluate_metrics(encoded))
+        self.assertEqual(expected, METRICS.evaluate_metrics(encoded, None))
         root, _, _ = self.fixture()
         path = root / "current-metrics.json"
         path.write_bytes(encoded)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            status = METRICS.main([str(path)])
+            status = METRICS.main([str(path), str(root / "missing-coverage-breakdown.json")])
         self.assertEqual(2, status)
         self.assertEqual("\n".join(expected) + "\n", output.getvalue())
 

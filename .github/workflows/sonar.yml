@@ -24,6 +24,13 @@ jobs:
       GOTOOLCHAIN: local
       GOFLAGS: -p=1 -mod=readonly
     steps:
+      - name: Record Sonar job start for Browser availability
+        id: availability_clock
+        shell: bash
+        run: |
+          set -euo pipefail
+          started_at="$(date +%s)"
+          printf 'started_at=%s\n' "$started_at" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -94,6 +101,7 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          CQ_SONAR_JOB_STARTED_AT: ${{ steps.availability_clock.outputs.started_at }}
         shell: bash
         run: |
           set -euo pipefail
@@ -135,6 +143,9 @@ jobs:
           artifact-ids: ${{ steps.native_browser.outputs.artifact_windows }}
           path: ${{ runner.temp }}/cq-sonar-browser-archives-${{ github.run_id }}-${{ github.run_attempt }}/windows
           skip-decompress: true
+      - name: Check pinned Maven transport with offline fixtures
+        shell: bash
+        run: bash --noprofile --norc tools/tests/build-sonar-python-maven.sh
       - name: Produce fresh isolated Sonar evidence
         env:
           CQ_ANALYZER_PYTHON: ${{ steps.analyzer-python.outputs.python-path }}

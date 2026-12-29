@@ -35,6 +35,12 @@ ROLES = {"linux": "ubuntu-24.04", "macos": "macos-15-intel", "windows": "windows
 JOB_NAMES = {role: "Browser preview (Node 24.22.2, " + platform + ")" for role, platform in ROLES.items()}
 STEP = "Validate dependency-free browser preview"
 COMMIT_CACHE = {}
+DISCOVERY_OBSERVATIONS = 30
+DISCOVERY_INTERVAL = 30
+DISCOVERY_TIMEOUT = 15 * 60
+# Source and SDK discovery precede Browser. Keep the last 20 minutes of the
+# existing 55-minute job available for analysis, evidence upload and cleanup.
+DISCOVERY_JOB_BUDGET = 35 * 60
 
 
 def require(value):
@@ -168,16 +174,26 @@ def ready_browser_binding(api, candidate, source, head, pr, sonar, sonar_job):
     return None
 
 
-def discover(api, source, head, pr, sonar_run, sleep=time.sleep):
+def browser_discovery_deadline():
+    started = int(SI.number(os.environ["CQ_SONAR_JOB_STARTED_AT"]))
+    remaining = DISCOVERY_JOB_BUDGET - (time.time() - started)
+    require(0 < remaining <= DISCOVERY_JOB_BUDGET)
+    return time.monotonic() + min(DISCOVERY_TIMEOUT, remaining)
+
+
+def discover(api, source, head, pr, sonar_run, sleep=time.sleep, *, deadline=float("inf")):
     sonar, sonar_job = current_sonar(api, head, pr, sonar_run)
-    for observation in range(30):
+    for observation in range(DISCOVERY_OBSERVATIONS):
+        if time.monotonic() >= deadline:
+            break
         candidate = original_browser(api, head, pr, sonar)
         if candidate:
             binding = ready_browser_binding(api, candidate, source, head, pr, sonar, sonar_job)
-            if binding:
+            if binding and time.monotonic() < deadline:
                 return binding
-        if observation < 29:
-            sleep(10)
+        remaining = deadline - time.monotonic()
+        if observation + 1 < DISCOVERY_OBSERVATIONS and remaining > 0:
+            sleep(min(DISCOVERY_INTERVAL, remaining))
     raise ValueError("browser-intake-unavailable")
 
 
@@ -281,10 +297,11 @@ def main(argv=None):
         require(args.expected_commit == os.environ["GITHUB_SHA"] and args.sonar_run == os.environ["GITHUB_RUN_ID"])
         PC.hex_value(args.head, 40)
         SI.number(args.pr)
-        api = SI.GitHubRead(token, time.monotonic() + (360 if args.phase == "discover" else 120))
+        deadline = browser_discovery_deadline() if args.phase == "discover" else time.monotonic() + 120
+        api = SI.GitHubRead(token, deadline)
         source, _ = BC.source_identity(root, args.expected_commit)
         if args.phase == "discover":
-            binding = discover(api, source, args.head, args.pr, args.sonar_run)
+            binding = discover(api, source, args.head, args.pr, args.sonar_run, deadline=deadline)
             require(BC.source_identity(root, args.expected_commit)[0] == source)
             emit_binding(binding, root, args.output, args.step_output)
         else:

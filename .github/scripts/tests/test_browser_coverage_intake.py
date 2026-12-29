@@ -70,7 +70,8 @@ class OwnedCase(unittest.TestCase):
         self.directory = Path(temporary.name).resolve()
         self.source = self.directory / "source"
         self.source.mkdir()
-        self.environment = {**ENVIRONMENT, "GITHUB_WORKSPACE": str(self.source), "RUNNER_TEMP": str(self.directory)}
+        self.environment = {**ENVIRONMENT, "GITHUB_WORKSPACE": str(self.source), "RUNNER_TEMP": str(self.directory),
+                            "CQ_SONAR_JOB_STARTED_AT": str(int(I.time.time()))}
         self.archives = self.directory / "archives"
         self.archives.mkdir()
         self.rows = {}
@@ -142,7 +143,7 @@ class ReadinessContracts(OwnedCase):
             return self.api(path)
         with self.assertRaises(ValueError):
             I.discover(absent, SOURCE, HEAD, "7", "102", sleep=waits.append)
-        self.assertEqual(waits, [10] * 29)
+        self.assertEqual(waits, [30] * 29)
 
     def test_other_repo_head_attempt_or_workflow_is_not_the_current_original(self):
         for key, value in (("run_attempt", 2), ("head_sha", ALIAS), ("path", ".github/workflows/other.yml")):
@@ -174,7 +175,91 @@ class ReadinessContracts(OwnedCase):
                 return result
             with self.subTest(role=role):
                 self.assertEqual(I.discover(api, SOURCE, HEAD, "7", "102", sleep=sleeps.append)["head"], HEAD)
-                self.assertEqual(sleeps, [10])
+                self.assertEqual(sleeps, [30])
+
+    def test_late_same_event_macos_upload_reuses_already_admitted_alias_lookups(self):
+        elapsed, requests = 0, []
+        macos_upload_at = 750
+        for role, commit in (("linux", ALIAS), ("windows", HEAD)):
+            self.rows[role]["name"] = "browser-coverage-" + commit + "-web-" + role
+
+        def api(path):
+            requests.append(path)
+            result = self.api(path)
+            if '/runs/101/artifacts?' in path and elapsed < macos_upload_at:
+                result["artifacts"] = [row for row in result["artifacts"] if row["id"] != self.rows["macos"]["id"]]
+                result["total_count"] = len(result["artifacts"])
+            return result
+
+        def sleep(interval):
+            nonlocal elapsed
+            elapsed += interval
+
+        commit = {"tree": {"sha": TREE}, "parents": [{"sha": HEAD}]}
+        with mock.patch.object(I.time, "monotonic", side_effect=lambda: elapsed), mock.patch.object(I, "github_commit", return_value=commit) as lookup:
+            binding = I.discover(api, SOURCE, HEAD, "7", "102", sleep=sleep, deadline=I.DISCOVERY_TIMEOUT)
+        self.assertEqual(elapsed, macos_upload_at)
+        self.assertEqual(binding["browser"], {"id": "101", "attempt": 1, "created_at": "2026-11-18T00:00:00Z"})
+        self.assertEqual(binding["entries"]["macos"]["artifact"]["id"], str(self.rows["macos"]["id"]))
+        self.assertEqual(lookup.call_args_list, [mock.call(api, ALIAS), mock.call(api, HEAD)])
+        self.assertEqual(len(requests), 2 + 3 * (macos_upload_at // I.DISCOVERY_INTERVAL + 1))
+        self.assertLess(len(requests) + lookup.call_count, I.SI.MAX_CALLS)
+
+    def test_elapsed_shared_budget_caps_sleep_without_polling_past_deadline(self):
+        elapsed, observations, waits = 0, [], []
+
+        def absent(path):
+            if '/workflows/browser.yml/runs?' in path:
+                observations.append(elapsed)
+                return {"total_count": 0, "workflow_runs": []}
+            return self.api(path)
+
+        def sleep(interval):
+            nonlocal elapsed
+            waits.append(interval)
+            elapsed += interval
+
+        with mock.patch.object(I.time, "monotonic", side_effect=lambda: elapsed), self.assertRaisesRegex(ValueError, "^browser-intake-unavailable$"):
+            I.discover(absent, SOURCE, HEAD, "7", "102", sleep=sleep, deadline=65)
+        self.assertEqual(observations, [0, 30, 60])
+        self.assertEqual(waits, [30, 30, 5])
+
+    def test_complete_browser_reply_arriving_at_deadline_is_refused(self):
+        elapsed = 0
+
+        def complete(path):
+            nonlocal elapsed
+            result = self.api(path)
+            if '/runs/101/artifacts?' in path:
+                elapsed = 65
+            return result
+
+        with mock.patch.object(I.time, "monotonic", side_effect=lambda: elapsed), self.assertRaisesRegex(ValueError, "^browser-intake-unavailable$"):
+            I.discover(complete, SOURCE, HEAD, "7", "102", sleep=lambda _: self.fail("wait after cutoff"), deadline=65)
+
+    def test_terminal_original_without_macos_artifact_stops_waiting(self):
+        waits = []
+
+        def incomplete(path):
+            result = self.api(path)
+            if '/runs/101/artifacts?' in path:
+                result["artifacts"] = [row for row in result["artifacts"] if row["id"] != self.rows["macos"]["id"]]
+                result["total_count"] = len(result["artifacts"])
+            if '/workflows/browser.yml/runs?' in path and waits:
+                result["workflow_runs"][0]["status"] = "completed"
+            return result
+
+        with self.assertRaisesRegex(ValueError, "^browser-intake-refused$"):
+            I.discover(incomplete, SOURCE, HEAD, "7", "102", sleep=waits.append)
+        self.assertEqual(waits, [30])
+
+    def test_browser_wait_is_limited_by_its_window_and_remaining_job_budget(self):
+        for elapsed, expected in ((0, 900), (1800, 300), (2099, 1)):
+            with self.subTest(elapsed=elapsed), mock.patch.dict(os.environ, {"CQ_SONAR_JOB_STARTED_AT": "1000"}), mock.patch.object(I.time, "time", return_value=1000 + elapsed), mock.patch.object(I.time, "monotonic", return_value=41):
+                self.assertEqual(I.browser_discovery_deadline(), 41 + expected)
+        for now in (999, 3100, 3101):
+            with self.subTest(now=now), mock.patch.dict(os.environ, {"CQ_SONAR_JOB_STARTED_AT": "1000"}), mock.patch.object(I.time, "time", return_value=now), self.assertRaises(ValueError):
+                I.browser_discovery_deadline()
 
     def test_failed_selected_step_or_duplicate_role_never_qualifies(self):
         self.jobs[0]["steps"][0]["conclusion"] = "failure"
@@ -418,6 +503,17 @@ class SourceAndPinsContracts(OwnedCase):
 
 
 class WorkflowContracts(unittest.TestCase):
+    def test_externally_bound_browser_wait_reserves_the_existing_sonar_job_time(self):
+        workflow = (SCRIPT.parents[2] / ".github/workflows/sonar.yml").read_text()
+        self.assertIn("name: Hosted ephemeral SonarQube gate", workflow)
+        self.assertIn("timeout-minutes: 55", workflow)
+        self.assertLess(workflow.index("id: availability_clock"), workflow.index("uses: actions/checkout@"))
+        self.assertIn('started_at="$(date +%s)"', workflow)
+        browser_step = workflow.split("id: native_browser\n", 1)[1].split("id: native_browser_linux\n", 1)[0]
+        self.assertIn("CQ_SONAR_JOB_STARTED_AT: ${{ steps.availability_clock.outputs.started_at }}", browser_step)
+        self.assertEqual(55 * 60 - I.DISCOVERY_JOB_BUDGET, 20 * 60)
+        self.assertEqual(I.DISCOVERY_OBSERVATIONS, 30)
+
     @unittest.skipUnless(os.name == "posix" and Path("/bin/bash").is_file(), "Existing Ubuntu Sonar Bash operator only")
     def test_source_derived_native_status_control_records_and_reaches_scanner_under_errexit(self):
         workflow = (SCRIPT.parent / "run-sonar-evidence.sh").read_text()

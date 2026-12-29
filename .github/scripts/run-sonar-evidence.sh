@@ -945,8 +945,8 @@ if test -r "$state/scanner.token" && test -s "$evidence/report-task.raw.txt"; th
     --argjson readback_ok "$readback_ok" --argjson unavailable_groups "$unavailable_groups" --argjson unavailable_blocks "$unavailable_blocks" '
     {schema_version:2,revision:$revision,tree:$tree,analysis_id:$analysis,source:"SonarQube component_tree plus duplications/show; public tracked paths and ranges only",attribution_complete:($readback_ok == 1),omitted_removed_file_groups:$unavailable_groups,unavailable_removed_file_blocks:$unavailable_blocks,duplication_groups:.}
   ' "$state/duplication-blocks.ndjson" >"$evidence/duplication-attribution.json" || readback_fail "duplication-attribution-serialization"
-  # Separate diagnostic payload: never widen the strict six-metric
-  # response or replace a failed threshold with a diagnostic total.
+  # Keep the strict six-metric response separate. The fenced breakdown
+  # also supplies exact counters for the existing coverage threshold.
   # Pinned 26.10 ComponentTreeAction permits path sorting and 15 keys.
   coverage_keys=coverage,line_coverage,branch_coverage,lines_to_cover,uncovered_lines,conditions_to_cover,uncovered_conditions,new_coverage,new_line_coverage,new_branch_coverage,new_lines_to_cover,new_uncovered_lines,new_conditions_to_cover,new_uncovered_conditions,ncloc
   printf '{"status":"unavailable"}\n' >"$evidence/coverage-breakdown.json"
@@ -1052,8 +1052,13 @@ try:
     if project.get("key") != "cq":
         raise ValueError("project")
     project_values = measures(project)
-    if any(project_values[name] is None for name in current_percent | current_count):
+    required_current = current_percent | current_count
+    if project_values["conditions_to_cover"] == "0":
+        required_current -= {"branch_coverage", "uncovered_conditions"}
+    if any(project_values[name] is None for name in required_current):
         raise ValueError("missing current project totals")
+    project_counts = {name: int(project_values[name]) for name in current_count if project_values[name] is not None}
+    project_counts.setdefault("uncovered_conditions", 0)
     rows, seen_paths, groups = [], set(), {}
     totals = dict.fromkeys(sorted(current_count), 0)
     total = None
@@ -1096,7 +1101,7 @@ try:
             rows.append({"path": path, "blob": tracked[path], "language": language, "measures": values})
     if total != len(seen_paths) or page_count != (total + 499) // 500:
         raise ValueError("incomplete pagination")
-    if any(totals[name] != int(project_values[name]) for name in current_count):
+    if totals != project_counts:
         raise ValueError("project-file count mismatch")
     for counts in [totals] + [group["counts"] for group in groups.values()]:
         if counts["uncovered_lines"] > counts["lines_to_cover"] or counts["uncovered_conditions"] > counts["conditions_to_cover"]:
@@ -1143,7 +1148,17 @@ else
   printf 'input_metadata=unavailable\n' >"$evidence/metric-contract-outcome.txt"
   fail "sonar-metric-input-metadata-unavailable"
 fi
-metric_failures="$(env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 "$CQ_ANALYZER_PYTHON" -I -S .github/scripts/sonar_metric_contract.py "$evidence/metrics.json" 2>"$state/metric-contract.stderr")"
+breakdown_input_bytes="$( { wc -c <"$evidence/coverage-breakdown.json"; } 2>>"$state/metric-contract.stderr")"
+breakdown_input_sha=""
+if [[ "$breakdown_input_bytes" =~ ^[0-9]+$ ]] && (( breakdown_input_bytes > 0 && breakdown_input_bytes <= 8388608 )); then
+  breakdown_input_sha="$( { sha256sum <"$evidence/coverage-breakdown.json"; } 2>>"$state/metric-contract.stderr" | awk '{print $1}')"
+fi
+if [[ "$breakdown_input_sha" =~ ^[0-9a-f]{64}$ && "$breakdown_input_bytes" =~ ^[0-9]+$ ]]; then
+  printf 'breakdown_sha256=%s\nbreakdown_bytes=%s\n' "$breakdown_input_sha" "$breakdown_input_bytes" >>"$evidence/metric-contract-outcome.txt"
+else
+  printf 'breakdown_metadata=unavailable\n' >>"$evidence/metric-contract-outcome.txt"
+fi
+metric_failures="$(env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 "$CQ_ANALYZER_PYTHON" -I -S .github/scripts/sonar_metric_contract.py "$evidence/metrics.json" "$evidence/coverage-breakdown.json" 2>"$state/metric-contract.stderr")"
 metric_status=$?
 printf 'metric_exit=%s\n' "$metric_status" >>"$evidence/metric-contract-outcome.txt"
 case "$metric_status" in

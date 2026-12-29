@@ -9,6 +9,28 @@ import * as V from '../sdk/typescript/test/verify-coverage.mjs';
 const source = fileURLToPath(new URL('../sdk/typescript/src/index.ts', import.meta.url));
 const report = () => ({ [source]: { path: source, statementMap: { s: { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } } }, fnMap: { f: {} }, branchMap: { b: {} }, s: { s: 1 }, f: { f: 1 }, b: { b: [1, 1] } } });
 
+test('the installed TypeScript SDK lint configuration uses type information and both complexity ceilings', async t => {
+  let dependencies;
+  try {
+    dependencies = await lstat(new URL('../sdk/typescript/node_modules', import.meta.url));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    t.skip('the dependency-free web suite does not install the TypeScript SDK dev dependencies');
+    return;
+  }
+  assert.ok(dependencies.isDirectory(), 'the SDK dependency path must be a directory');
+
+  const { default: config } = await import('../sdk/typescript/eslint.config.mjs');
+  assert.ok(Array.isArray(config));
+  const sourceConfig = config.find(entry => entry.files?.includes('src/**/*.ts'));
+  assert.ok(sourceConfig, 'the SDK source must have a scoped config');
+  assert.equal(sourceConfig.languageOptions.parserOptions.projectService, true);
+  assert.equal(sourceConfig.languageOptions.parserOptions.tsconfigRootDir,
+    fileURLToPath(new URL('../sdk/typescript', import.meta.url)));
+  assert.deepEqual(sourceConfig.rules.complexity, ['error', 10]);
+  assert.deepEqual(sourceConfig.rules['sonarjs/cognitive-complexity'], ['error', 10]);
+});
+
 test('owned coverage report structure is distinct from the unchanged separate100-percent gate', () => {
   assert.doesNotThrow(() => V.validateReport(report()));
   const zero = report(); zero[source].s.s = 0; assert.doesNotThrow(() => V.validateReport(zero));

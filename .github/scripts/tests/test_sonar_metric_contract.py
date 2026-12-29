@@ -40,9 +40,32 @@ def encoded(document: object) -> bytes:
     return json.dumps(document, separators=(",", ":")).encode("utf-8")
 
 
+def breakdown() -> dict:
+    """Use a complete synthetic readback with enough outcomes for rounding."""
+    return {
+        "schema": "cq-sonar-coverage-breakdown/1", "status": "complete",
+        "revision": "a" * 40, "tree": "b" * 40, "analysis_id": "00000000-0000-0000-0000-000000000001",
+        "indexed_files": 1, "public_tracked_files": 1, "untracked_indexed_files": 0, "pages": 1,
+        "files": [{"path": "synthetic.go", "blob": "c" * 40, "language": "go"}],
+        "project": {
+            "coverage": "100.0", "lines_to_cover": "30000", "uncovered_lines": "0",
+            "conditions_to_cover": "10000", "uncovered_conditions": "0",
+            "new_coverage": "100.0", "new_lines_to_cover": "25000", "new_uncovered_lines": "0",
+            "new_conditions_to_cover": "5000", "new_uncovered_conditions": "0",
+        },
+        "weighted_counts": {"covered": 40000, "total": 40000},
+    }
+
+
+def write_breakdown(directory: Path) -> Path:
+    path = directory / "coverage-breakdown.json"
+    path.write_bytes(encoded(breakdown()))
+    return path
+
+
 class SonarMetricContracts(unittest.TestCase):
     def assert_codes(self, document: object, *codes: str) -> None:
-        self.assertEqual(codes, METRICS.evaluate_metrics(encoded(document)))
+        self.assertEqual(codes, METRICS.evaluate_metrics(encoded(document), encoded(breakdown())))
 
     def test_pinned_period_values_and_exact_thresholds_pass(self) -> None:
         document = response()
@@ -70,6 +93,65 @@ class SonarMetricContracts(unittest.TestCase):
         document["component"]["measures"][0]["value"] = "73.9"
         document["component"]["measures"][2]["value"] = "1.0"
         self.assert_codes(document, "sonar-coverage-not-100", "sonar-duplication-not-zero")
+
+    def test_rounded_percentages_cannot_hide_one_missed_outcome(self) -> None:
+        primary = encoded(response())
+        for name in ("uncovered_lines", "uncovered_conditions", "new_uncovered_lines", "new_uncovered_conditions"):
+            with self.subTest(counter=name):
+                receipt = breakdown()
+                receipt["project"][name] = "1"
+                if not name.startswith("new_"):
+                    receipt["weighted_counts"]["covered"] -= 1
+                self.assertEqual(("sonar-coverage-not-100",), METRICS.evaluate_metrics(primary, encoded(receipt)))
+
+    def test_condition_misses_are_optional_only_with_explicit_zero_denominator(self) -> None:
+        primary = encoded(response())
+        for prefix in ("", "new_"):
+            with self.subTest(scope=prefix):
+                receipt = breakdown()
+                project = receipt["project"]
+                del project[prefix + "uncovered_conditions"]
+                self.assertEqual(("sonar-coverage-evidence-missing",), METRICS.evaluate_metrics(primary, encoded(receipt)))
+                project[prefix + "conditions_to_cover"] = "0"
+                if not prefix:
+                    receipt["weighted_counts"] = {"covered": 30000, "total": 30000}
+                self.assertEqual((), METRICS.evaluate_metrics(primary, encoded(receipt)))
+                del project[prefix + "conditions_to_cover"]
+                self.assertEqual(("sonar-coverage-evidence-missing",), METRICS.evaluate_metrics(primary, encoded(receipt)))
+
+    def test_exact_coverage_refuses_malformed_incomplete_or_conflicting_receipts(self) -> None:
+        primary = encoded(response())
+        self.assertEqual(("sonar-coverage-evidence-missing",), METRICS.evaluate_metrics(primary, None))
+        invalid = (
+            ("status", "untracked-source"), ("revision", "unbound"), ("tree", "unbound"),
+            ("analysis_id", "wrong"), ("indexed_files", 2), ("files", []),
+            ("public_tracked_files", True), ("untracked_indexed_files", 1), ("pages", 2),
+            ("weighted_counts", {"covered": 39999, "total": 40000}),
+        )
+        for name, value in invalid:
+            with self.subTest(field=name):
+                receipt = breakdown()
+                receipt[name] = value
+                self.assertEqual(("sonar-coverage-evidence-invalid",), METRICS.evaluate_metrics(primary, encoded(receipt)))
+        for raw in (b"", b'{"status":"complete","status":"unavailable"}', b"\xff",
+                    encoded(breakdown()).ljust(METRICS.MAX_BREAKDOWN_BYTES + 1, b" ")):
+            self.assertEqual(("sonar-coverage-evidence-invalid",), METRICS.evaluate_metrics(primary, raw))
+
+    def test_exact_coverage_refuses_missing_or_inapplicable_project_counts(self) -> None:
+        primary = encoded(response())
+        for name in ("lines_to_cover", "uncovered_lines", "new_lines_to_cover", "new_uncovered_lines", "new_coverage"):
+            receipt = breakdown()
+            del receipt["project"][name]
+            self.assertEqual(("sonar-coverage-evidence-missing",), METRICS.evaluate_metrics(primary, encoded(receipt)), name)
+        for changes in (
+            {"lines_to_cover": "0", "conditions_to_cover": "0"},
+            {"new_lines_to_cover": "0", "new_conditions_to_cover": "0"},
+            {"uncovered_lines": "30001"}, {"new_uncovered_conditions": "5001"},
+            {"uncovered_conditions": "01"}, {"new_lines_to_cover": 25000}, {"coverage": "99.9"},
+        ):
+            receipt = breakdown()
+            receipt["project"].update(changes)
+            self.assertEqual(("sonar-coverage-evidence-invalid",), METRICS.evaluate_metrics(primary, encoded(receipt)), changes)
 
     def test_missing_baseline_and_each_ratio_remain_failures(self) -> None:
         for index, code in [(0, "sonar-coverage-evidence-missing"), (1, "sonar-coverage-evidence-missing"),
@@ -146,45 +228,60 @@ class SonarMetricContracts(unittest.TestCase):
         for raw in [b"", "not-bytes", b"\xff", b"{", b'{"component":{},"component":{}}', b'{"private":NaN}',
                     b'{"private":Infinity}', b'{"private":-Infinity}', encoded(response()) + b" null"]:
             with self.subTest(raw_type=type(raw).__name__):
-                self.assertEqual((METRICS.INVALID_EVIDENCE,), METRICS.evaluate_metrics(raw))
+                self.assertEqual((METRICS.INVALID_EVIDENCE,), METRICS.evaluate_metrics(raw, encoded(breakdown())))
         padded = encoded(response()).ljust(METRICS.MAX_INPUT_BYTES, b" ")
-        self.assertEqual((), METRICS.evaluate_metrics(padded))
-        self.assertEqual((METRICS.INVALID_EVIDENCE,), METRICS.evaluate_metrics(padded + b" "))
+        self.assertEqual((), METRICS.evaluate_metrics(padded, encoded(breakdown())))
+        self.assertEqual((METRICS.INVALID_EVIDENCE,), METRICS.evaluate_metrics(padded + b" ", encoded(breakdown())))
         with mock.patch.object(METRICS.json, "loads", side_effect=RecursionError("private-parser-detail")):
-            self.assertEqual((METRICS.INVALID_EVIDENCE,), METRICS.evaluate_metrics(b"{}"))
+            self.assertEqual((METRICS.INVALID_EVIDENCE,), METRICS.evaluate_metrics(b"{}", encoded(breakdown())))
 
     def test_cli_pass_threshold_and_evidence_exits_are_sanitized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "private-metrics.json"
+            receipt = write_breakdown(Path(directory))
+            arguments = [str(path), str(receipt)]
             path.write_bytes(encoded(response()))
-            self.assert_main([str(path)], 0, "")
+            self.assert_main(arguments, 0, "")
+            self.assert_main([str(path)], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.ARGUMENT_STAGE + "\n")
+            self.assert_main([str(path), str(Path(directory) / "private-missing-breakdown")], 2,
+                             "sonar-coverage-evidence-missing\n")
+            link = Path(directory) / "private-breakdown-link"
+            link.symlink_to(receipt)
+            self.assert_main([str(path), str(link)], 2, "sonar-coverage-evidence-missing\n")
+            receipt.write_bytes(encoded(breakdown()).ljust(METRICS.MAX_BREAKDOWN_BYTES + 1, b" "))
+            self.assert_main(arguments, 2, "sonar-coverage-evidence-missing\n")
+            receipt.write_bytes(encoded(breakdown()))
             document = response()
             document["component"]["measures"][0]["value"] = "73.9"
             path.write_bytes(encoded(document))
-            self.assert_main([str(path)], 1, "sonar-coverage-not-100\n")
+            self.assert_main(arguments, 1, "sonar-coverage-not-100\n")
             document["component"]["measures"].pop(1)
             path.write_bytes(encoded(document))
-            self.assert_main([str(path)], 2, "sonar-coverage-evidence-missing\n")
+            self.assert_main(arguments, 2, "sonar-coverage-evidence-missing\n")
             path.write_bytes(b'{"private-api-body":"must-not-echo"}')
-            self.assert_main([str(path)], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.SCHEMA_STAGE + "\n")
-            self.assert_main([str(Path(directory) / "private-missing-file")], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
-            self.assert_main([directory], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
+            self.assert_main(arguments, 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.SCHEMA_STAGE + "\n")
+            self.assert_main([str(Path(directory) / "private-missing-file"), str(receipt)], 2,
+                             METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
+            self.assert_main([directory, str(receipt)], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
         self.assert_main([], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.ARGUMENT_STAGE + "\n")
-        self.assert_main(["private-argument", "private-extra"], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.ARGUMENT_STAGE + "\n")
-        self.assert_main(["private\x00path"], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
+        self.assert_main(["private-argument", "private-extra", "private-third"], 2,
+                         METRICS.INVALID_EVIDENCE + "\n" + METRICS.ARGUMENT_STAGE + "\n")
+        self.assert_main(["private\x00path", "private-breakdown"], 2,
+                         METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
 
     def test_stage_markers_distinguish_real_read_refusal_from_schema_refusal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "private-metrics.json"
+            receipt = write_breakdown(Path(directory))
             raw = b'{"private-api-body":"must-not-echo"}'
             path.write_bytes(raw)
             with mock.patch.object(METRICS, "evaluate_metrics", wraps=METRICS.evaluate_metrics) as evaluate:
-                self.assert_main([str(Path(directory) / "private-missing-file")], 2,
+                self.assert_main([str(Path(directory) / "private-missing-file"), str(receipt)], 2,
                                  METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
                 evaluate.assert_not_called()
-                self.assert_main([str(path)], 2,
+                self.assert_main([str(path), str(receipt)], 2,
                                  METRICS.INVALID_EVIDENCE + "\n" + METRICS.SCHEMA_STAGE + "\n")
-                evaluate.assert_called_once_with(raw)
+                evaluate.assert_called_once_with(raw, encoded(breakdown()))
             with mock.patch.object(METRICS, "read_evidence", wraps=METRICS.read_evidence) as read:
                 self.assert_main([], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.ARGUMENT_STAGE + "\n")
                 read.assert_not_called()
@@ -199,23 +296,26 @@ class SonarMetricContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "current-metrics.json"
             path.write_bytes(encoded(document))
-            self.assert_main([str(path)], 2,
+            receipt = write_breakdown(Path(directory))
+            self.assert_main([str(path), str(receipt)], 2,
                              "sonar-coverage-evidence-missing\nsonar-duplication-evidence-missing\n")
 
     def test_owned_file_bounds_final_link_and_metadata_drift_refuse(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "metrics.json"
+            receipt = write_breakdown(Path(directory))
+            arguments = [str(path), str(receipt)]
             padded = encoded(response()).ljust(METRICS.MAX_INPUT_BYTES, b" ")
             path.write_bytes(padded)
-            self.assert_main([str(path)], 0, "")
+            self.assert_main(arguments, 0, "")
             path.write_bytes(padded + b" ")
-            self.assert_main([str(path)], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
+            self.assert_main(arguments, 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
             path.write_bytes(b"")
-            self.assert_main([str(path)], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
+            self.assert_main(arguments, 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
             path.write_bytes(encoded(response()))
             link = Path(directory) / "private-link"
             link.symlink_to(path)
-            self.assert_main([str(link)], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
+            self.assert_main([str(link), str(receipt)], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
             self.assert_mutation_refused(path, "mtime")
             self.assertEqual(encoded(response()), path.read_bytes())
 
@@ -231,7 +331,8 @@ class SonarMetricContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "metrics.json"
             path.write_bytes(encoded(response()))
-            with mock.patch.object(sys, "argv", [str(SCRIPT), str(path)]):
+            receipt = write_breakdown(Path(directory))
+            with mock.patch.object(sys, "argv", [str(SCRIPT), str(path), str(receipt)]):
                 with (contextlib.redirect_stdout(io.StringIO()) as output,
                       contextlib.redirect_stderr(io.StringIO()) as errors):
                     with self.assertRaises(SystemExit) as result:
@@ -253,7 +354,7 @@ class SonarMetricContracts(unittest.TestCase):
                 tempfile.TemporaryFile(dir=root / "tmp") as errors:
             try:
                 result = subprocess.run(
-                    [str(interpreter), "-I", "-S", str(script), str(path)],
+                    [str(interpreter), "-B", "-I", "-S", str(script), str(path), str(root / "coverage-breakdown.json")],
                     env=closure, cwd=root, stdin=subprocess.DEVNULL,
                     stdout=output, stderr=errors, close_fds=True, timeout=5, check=False,
                 )
@@ -268,6 +369,7 @@ class SonarMetricContracts(unittest.TestCase):
     def test_isolated_subprocess_cli_keeps_strict_outputs_and_ignores_ambient_modules(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            write_breakdown(root)
             (root / "home").mkdir(mode=0o700)
             (root / "tmp").mkdir(mode=0o700)
             runner = root / "runner"
@@ -310,7 +412,7 @@ class SonarMetricContracts(unittest.TestCase):
         lines = [line.strip() for line in workflow.splitlines() if line.lstrip().startswith("metric_failures=")]
         expected = ('metric_failures="$(env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" '
                     'LANG=C.UTF-8 "$CQ_ANALYZER_PYTHON" -I -S .github/scripts/sonar_metric_contract.py '
-                    '"$evidence/metrics.json" 2>"$state/metric-contract.stderr")"')
+                    '"$evidence/metrics.json" "$evidence/coverage-breakdown.json" 2>"$state/metric-contract.stderr")"')
         self.assertEqual([expected], lines)
         self.assertEqual(1, workflow.count('"$CQ_ANALYZER_PYTHON" -I -S .github/scripts/sonar_metric_contract.py'))
 
@@ -322,6 +424,7 @@ class SonarMetricContracts(unittest.TestCase):
             measure["value"] = value
 
     def assert_mutation_refused(self, path: Path, mutation: str) -> None:
+        receipt = write_breakdown(path.parent)
         real_fstat = os.fstat
         calls = 0
 
@@ -334,7 +437,7 @@ class SonarMetricContracts(unittest.TestCase):
             return observed
 
         with mock.patch.object(METRICS.os, "fstat", side_effect=observe_and_mutate):
-            self.assert_main([str(path)], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
+            self.assert_main([str(path), str(receipt)], 2, METRICS.INVALID_EVIDENCE + "\n" + METRICS.READ_STAGE + "\n")
         self.assertEqual(2, calls)
 
     def mutate_owned_file(self, path: Path, mutation: str, modified: int) -> None:

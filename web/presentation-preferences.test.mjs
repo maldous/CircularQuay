@@ -22,6 +22,17 @@ test('presentation storage is closed, bounded and never accepts unrelated worksp
   assert.deepEqual(readPresentation('{"version":1,"language":"system"}'), { version: 1, language: 'system' });
 });
 
+test('a storage adapter returning a non-string record produces in-memory browser preferences', () => {
+  const storage = memory({ version: 1, language: 'ar', theme: 'dark' });
+  assert.throws(() => readPresentation(storage.values.get(presentationStorageKey)), /Unsupported presentation storage/);
+  const initial = createPresentationPreferences({ storage, browserLanguages: ['en-NZ'] }).snapshot();
+  assert.equal(initial.persistence, 'memory');
+  assert.equal(initial.language, 'en');
+  assert.equal(initial.theme, 'system');
+  assert.deepEqual(initial.device, { version: 1 });
+  assert.deepEqual(storage.writes, []);
+});
+
 test('explicit device fields outrank a profile, and explicit system bypasses profile values', () => {
   const profile = { version: 1, language: 'ar', theme: 'dark' };
   assert.equal(resolvePresentation({ profile, browserLanguages: ['en'] }).language, 'ar');
