@@ -46,6 +46,7 @@ export function start(model) {
   let connectionTimer = null;
   let draft = '';
   let dirty = false;
+  let policyImportRevision = 0;
   const applyTheme = () => applyPresentation();
   const save = () => {
     try { localStorage.setItem(storageKey, JSON.stringify(state)); }
@@ -258,7 +259,11 @@ export function start(model) {
     on('search', 'input', e => { const cursor = e.target.selectionStart; search = e.target.value; render(); const input = document.querySelector('#search'); input.focus(); input.setSelectionRange(cursor, cursor); });
     on('filter', 'change', e => { filter = e.target.value; render(); });
     on('view-state', 'change', e => { viewState = e.target.value; render(); });
-    on('policy-json', 'input', e => { draft = e.target.value; dirty = true; });
+    on('policy-json', 'input', e => {
+      policyImportRevision++;
+      draft = e.target.value;
+      dirty = true;
+    });
     on('settings-form', 'submit', e => {
       e.preventDefault(); const fields = Object.fromEntries(new FormData(e.target));
       for (const field of ['language', 'theme']) { fields[field] ? presentationPreferences().set(field, fields[field]) : presentationPreferences().clear(field); delete fields[field]; }
@@ -285,9 +290,23 @@ export function start(model) {
       state.collections.usage.rows.unshift(event); state.collections.usage.rows = state.collections.usage.rows.slice(0, 100); state.lastMeter = event.id; audit('Synthetic logical event', event.id); render(); notify(`Synthetic ${result}: ${event.units} age fetch unit. No key was disclosed.`);
     });
     on('policy-import', 'change', async e => {
-      const file = e.target.files[0]; if (!file) return;
-      try { if (file.size > 1024 * 1024) throw new Error('Maximum file size is 1 MiB.'); const text = await file.text(); checkPolicy(text); draft = text; dirty = true; render(); notify('Imported into local draft only. Check and save when ready.'); }
-      catch (error) { notify(error.message, true); }
+      const revision = ++policyImportRevision;
+      const picker = e.currentTarget;
+      const file = e.target.files[0];
+      if (!file) return;
+      const stillCurrent = () => revision === policyImportRevision && getRoute() === 'policy' && picker.isConnected;
+      try {
+        if (file.size > 1024 * 1024) throw new Error('Maximum file size is 1 MiB.');
+        const text = await file.text();
+        if (!stillCurrent()) return;
+        checkPolicy(text);
+        draft = text;
+        dirty = true;
+        render();
+        notify('Imported into local draft only. Check and save when ready.');
+      } catch (error) {
+        if (stillCurrent()) notify(error.message, true);
+      }
     });
     for (const checkbox of document.querySelectorAll('[data-select]')) checkbox.onchange = e => { e.target.checked ? selected.add(e.target.dataset.select) : selected.delete(e.target.dataset.select); render(); };
     root.onclick = e => {
@@ -335,9 +354,27 @@ export function start(model) {
     else if (name === 'event') { audit('Demo event', local ? 'local-workspace' : 'customer-1'); render(); }
     else if (name === 'validate-policy' || name === 'save-policy') {
       const result = document.querySelector('#policy-result');
-      try { const value = checkPolicy(draft); if (name === 'save-policy') { const retainedDraft = model.replacePolicy(state, value); refreshGuidedFromPolicy(); dirty = false; save(); if (retainedDraft) notify('Saved policy changed. Your separate complete-configuration draft is retained; use Load saved policy there to replace it explicitly.'); } result.textContent = `${name === 'save-policy' ? 'Saved locally. Guided sources, workloads and bindings refreshed. ' : ''}Preliminary JSON/root/binding checks passed. Full native schema, composition, provider, permissions and trust validation have NOT run.`; result.className = 'result success'; }
-      catch (error) { result.textContent = error.message; result.className = 'result error'; }
-    } else if (name === 'discard-policy') { dirty = false; render(); }
+      try {
+        const value = checkPolicy(draft);
+        if (name === 'save-policy') {
+          policyImportRevision++;
+          const retainedDraft = model.replacePolicy(state, value);
+          refreshGuidedFromPolicy();
+          dirty = false;
+          save();
+          if (retainedDraft) notify('Saved policy changed. Your separate complete-configuration draft is retained; use Load saved policy there to replace it explicitly.');
+        }
+        result.textContent = `${name === 'save-policy' ? 'Saved locally. Guided sources, workloads and bindings refreshed. ' : ''}Preliminary JSON/root/binding checks passed. Full native schema, composition, provider, permissions and trust validation have NOT run.`;
+        result.className = 'result success';
+      } catch (error) {
+        result.textContent = error.message;
+        result.className = 'result error';
+      }
+    } else if (name === 'discard-policy') {
+      policyImportRevision++;
+      dirty = false;
+      render();
+    }
     else if (name === 'import-policy') document.querySelector('#policy-import').click();
     else if (name === 'export-policy') exportJSON(state.policy, 'cq-local-policy.json');
     else if (name === 'plan' || name === 'cancel-plan' || name === 'portal') {

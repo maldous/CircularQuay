@@ -129,6 +129,55 @@ test('native-policy JSON validation covers every refusal without replacing accep
   x.action('discard-policy'); x.sources[0].onmessage(); assert.equal(x.location.reloads, 1);
 });
 
+test('native policy file reads cannot replace a newer edit or update a different route', async t => {
+  const x = fixture(t);
+  const original = structuredClone(x.observed.state.policy);
+  const separate = { ...original, observability: { service_name: 'retained-editor' } };
+  x.observed.state.nativeEditor = { original, document: separate };
+  x.route('policy');
+
+  const pending = [];
+  function choosePolicy() {
+    const input = x.node('#policy-import');
+    x.event(input, 'change', { target: { files: [{ size: 20, text: () =>
+      new Promise((resolve, reject) => pending.push({ resolve, reject })) }] } });
+  }
+  function policyWith(name) {
+    return { ...original, observability: { service_name: name } };
+  }
+
+  choosePolicy();
+  const edited = JSON.stringify(policyWith('typed-proposal'));
+  x.change('#policy-json', edited, 'input');
+  pending[0].resolve(JSON.stringify(policyWith('stale-file')));
+  await x.drain();
+  assert.equal(x.node('#policy-json').value, edited);
+  assert.deepEqual(x.observed.state.policy, original);
+
+  choosePolicy();
+  choosePolicy();
+  const selected = policyWith('selected-file');
+  pending[2].resolve(JSON.stringify(selected));
+  await x.drain();
+  assert.deepEqual(JSON.parse(x.node('#policy-json').value), selected);
+  assert.match(x.notice(), /Imported into local draft only/);
+  pending[1].reject(new Error('Superseded synthetic read'));
+  await x.drain();
+  assert.match(x.notice(), /Imported into local draft only/);
+
+  x.action('save-policy');
+  assert.deepEqual(x.saved().policy, selected);
+  assert.deepEqual(x.saved().nativeEditor.document, separate);
+  choosePolicy();
+  x.route('settings');
+  pending[3].resolve(JSON.stringify(policyWith('late-after-navigation')));
+  await x.drain();
+  assert.ok(x.root.querySelector('#settings-form'), 'settings remains mounted');
+  assert.deepEqual(x.saved().policy, selected);
+  x.route('policy');
+  assert.deepEqual(JSON.parse(x.node('#policy-json').value), selected);
+});
+
 test('file import boundaries, image choices, settings, identity and telemetry never make provider requests', async t => {
   const x = fixture(t); x.route('policy'); const picker = x.node('#policy-import');
   x.event(picker, 'change', { target: { files: [] } }); x.event(picker, 'change', { target: { files: [{ size: 1048577 }] } }); await x.drain(); assert.match(x.notice(), /1 MiB/);
