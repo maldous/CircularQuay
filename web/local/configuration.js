@@ -85,8 +85,10 @@ export async function configuration(root, state, hooks) {
   let schema;
   try {
     schema = await loadSchema();
-  } catch (error) {
-    if (ownsLoadingView()) root.innerHTML = `<main><h1>Schema unavailable</h1><p>${h(error.message)}</p><a href="#/workbench">Back to workbench</a></main>`;
+  } catch {
+    if (ownsLoadingView()) {
+      root.innerHTML = '<main><h1>Schema unavailable</h1><p>Reload the page to try again.</p><a href="#/workbench">Back to workbench</a></main>';
+    }
     return;
   }
   if (!ownsLoadingView()) return;

@@ -14,7 +14,7 @@ function fixture(t, plane = 'local', options = {}) {
   model.parseDocument = parseDocument; model.replacePolicy = replacePolicy;
   for (const name of ['configuration', 'workbench']) model[name] = (root, state, hooks) => { observed.state = state; observed.hooks = hooks; root.innerHTML = `<main id="main">Owned ${name} delegate</main>`; };
   options.configure?.(model, observed);
-  start(model); const root = x.document.querySelector('#app');
+  (options.startUI ?? start)(model); const root = x.document.querySelector('#app');
   const node = selector => { const result = x.document.querySelector(selector); assert.ok(result, `actual rendered ${selector}`); return result; };
   const route = value => { x.location.hash = '#/' + value; x.window.dispatchEvent({ type: 'hashchange' }); };
   const action = (name, suffix = '') => x.event(node(`[data-action="${name}"]${suffix}`), 'click', { bubbles: true });
@@ -232,6 +232,32 @@ test('actual guided source/create/edit/delete and workload edit preserve a full 
   x.action('edit', `[data-id="${record.id}"]`); x.action('delete', `[data-id="${record.id}"]`); x.submit('#confirmation'); await x.until(() => !Object.hasOwn(x.observed.state.policy.sources, 'owned'));
   x.route('workloads'); x.action('edit'); x.node('#record-form [name=mode]').value = 'online'; x.submit('#record-form'); await x.until(() => x.observed.state.policy.workloads.studio.mode === 'online'); assert.ok(x.observed.state.policy.workloads.studio.bindings.length > 0);
   x.action('create'); x.node('#record-form [name=name]').value = 'empty-not-admitted'; x.submit('#record-form'); await x.until(() => !!x.node('#form-error').textContent); assert.equal(Object.hasOwn(x.observed.state.policy.workloads, 'empty-not-admitted'), false);
+});
+
+test('an unavailable guided schema leaves the form and accepted policy intact', async t => {
+  const { start: startUI } = await import('./ui.js?guided-schema-feedback');
+  const x = fixture(t, 'local', { startUI });
+  globalThis.fetch = async () => { throw new Error('SYNTHETIC_RESPONSE_DETAIL'); };
+  const state = x.observed.state;
+  const policy = structuredClone(state.policy);
+  const events = structuredClone(state.events);
+  const writes = x.writes.length;
+  x.route('sources');
+  x.action('create');
+  const values = { name: 'sample', type: 'json', location: './sample.json', domain: 'personal', identity: 'none', status: 'not connected' };
+  for (const [key, value] of Object.entries(values)) {
+    x.node(`#record-form [name=${key}]`).value = value;
+  }
+
+  x.submit('#record-form');
+  await x.until(() => x.root.querySelector('#form-error')?.textContent);
+
+  assert.equal(x.node('#form-error').textContent, 'The bundled policy schema could not be loaded. Guided changes were not saved.');
+  assert.equal(x.node('#editor').open, true);
+  assert.equal(x.node('#record-form [name=location]').value, './sample.json');
+  assert.deepEqual(state.policy, policy);
+  assert.deepEqual(state.events, events);
+  assert.equal(x.writes.length, writes);
 });
 
 test('stored invalid/blocked state remains memory-local while grant/profile/scope refusals preserve account records', async t => {

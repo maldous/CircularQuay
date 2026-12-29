@@ -164,6 +164,28 @@ test('schema and bundled-example failures stay local, fixed and nonactivating', 
   const messages = []; await module.performConfigurationAction(async () => { throw Error('PRIVATE_FILE_DATA'); }, text => messages.push(text)); assert.equal(messages.length, 1); assert.ok(!messages[0].includes('PRIVATE')); assert.match(messages[0], /no native operation/);
 });
 
+test('an unavailable complete-editor schema offers a recovery step and leaves the saved draft intact', async t => {
+  const x = browser(t, { hash: '#/configuration' });
+  const root = x.document.querySelector('#app');
+  const policy = { sources: { accepted: { type: 'json' } } };
+  const draft = { original: policy, document: { sources: { proposed: { type: 'json' } } } };
+  const state = { policy: structuredClone(policy), nativeEditor: structuredClone(draft) };
+  globalThis.fetch = async () => { throw new Error('SYNTHETIC_RESPONSE_DETAIL'); };
+  const { configuration } = await import(`./local/configuration.js?schema-feedback=${++sequence}`);
+
+  await configuration(root, state, {
+    changed: () => assert.fail('mount must not edit the draft'),
+    save: () => assert.fail('mount must not save'),
+  });
+
+  assert.equal(root.querySelector('h1').textContent, 'Schema unavailable');
+  assert.match(root.textContent, /Reload the page to try again/);
+  assert.doesNotMatch(root.textContent, /SYNTHETIC_RESPONSE_DETAIL/);
+  assert.equal(root.querySelector('a[href="#/workbench"]').textContent, 'Back to workbench');
+  assert.deepEqual(state.nativeEditor, draft);
+  assert.deepEqual(state.policy, policy);
+});
+
 test('a delayed bundled example cannot replace a newer edit or a saved draft', async t => {
   const policy = { sources: { own: { location: 'original' } } };
   const schema = { properties: { sources: { additionalProperties: {

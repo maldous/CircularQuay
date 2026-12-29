@@ -79,7 +79,9 @@ export function start(model) {
   async function syncGuided(key, next, previous) {
     if (!local) return;
     if (!['variables', 'workloads', 'sources'].includes(key)) return;
-    const schema = await loadPolicySchema();
+    const schema = await loadPolicySchema().catch(() => {
+      throw new Error('The bundled policy schema could not be loaded. Guided changes were not saved.');
+    });
     const { prepareGuidedPolicyChange } = await loadGuidedPolicyTools();
     const candidate = prepareGuidedPolicyChange(state.policy, key, next, previous, schema, state.collections.workloads.rows);
     model.replacePolicy(state, candidate);
