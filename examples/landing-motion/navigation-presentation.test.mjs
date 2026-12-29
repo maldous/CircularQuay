@@ -13,6 +13,11 @@ function loadPageScript(name) {
   return import(`./${name}.js?navigation-presentation=${++page}`);
 }
 
+function visitExplore(view, hash) {
+  view.location.hash = hash;
+  view.event(view.window, 'hashchange');
+}
+
 test('landing links open featured chapters and the full Explore menu opens topic overviews', async t => {
   const view = browser(t, { html: '<section data-explore-menu></section><div id="topics"></div>' });
   const compact = view.document.querySelector('[data-explore-menu]');
@@ -138,6 +143,141 @@ test('a revision-only Explore snapshot labels an engineering record without a se
   view.event(view.window, 'hashchange');
   await view.until(() => view.document.querySelector('#document-status').hidden);
   assert.equal(content.querySelector('.record-note a').href, '/explore#doc=docs-sdks&part=part-1');
+});
+
+for (const [label, versions, expected] of [
+  ['snapshot SHA', { snapshotSha: 'legacy-sha', snapshotHash: 'older-hash', revision: 'older-rev' }, 'legacy-sha'],
+  ['snapshot hash', { snapshotHash: 'legacy-hash', revision: 'older-rev' }, 'legacy-hash'],
+  ['local snapshot', {}, 'local'],
+]) {
+  test(`the Explore revision labels display the ${label} fallback`, async t => {
+    const view = browser(t, { html: explore, hash: '' });
+    const fields = ['sourceFreezeManifestSha256', 'snapshotSha', 'snapshotHash', 'revision'];
+    const original = fields.map(name => [name, Object.getOwnPropertyDescriptor(documentation, name)]);
+    view.beforeRestore(() => {
+      for (const [name, descriptor] of original) {
+        if (descriptor) Object.defineProperty(documentation, name, descriptor);
+        else delete documentation[name];
+      }
+    });
+    for (const name of fields) delete documentation[name];
+    Object.assign(documentation, versions);
+    await loadPageScript('explore');
+
+    const snapshotDate = documentation.snapshotDate;
+    assert.equal(view.document.querySelector('#revision-stamp').textContent,
+      `Local working-tree snapshot ${expected} · ${snapshotDate}`);
+    assert.equal(view.document.querySelector('#rail-revision').textContent,
+      `Local working-tree snapshot · ${snapshotDate} · ${expected}`);
+  });
+}
+
+test('the Explore reader retains document display when a topic is empty or loses its attribution', async t => {
+  const view = browser(t, { html: explore, hash: '#group=how-it-works' });
+  const documentId = 'docs-architecture';
+  const topic = groupForDocument(documentId);
+  const alternate = groupForDocument('docs-verification');
+  const primaryDocuments = topic.documents;
+  const alternateDocuments = alternate.documents;
+  topic.documents = [];
+  alternate.documents = [...alternateDocuments, ...primaryDocuments];
+  view.beforeRestore(() => {
+    topic.documents = primaryDocuments;
+    alternate.documents = alternateDocuments;
+  });
+  await loadPageScript('explore');
+
+  const shell = view.document.querySelector('#main');
+  const content = view.document.querySelector('#document-content');
+  const status = view.document.querySelector('#document-status');
+  const rail = view.document.querySelector('#document-list');
+  const mobile = view.document.querySelector('#mobile-topic-link');
+  assert.equal(shell.dataset.view, 'group');
+  assert.equal(content.querySelector('h1').textContent, 'How it works');
+  assert.equal(content.querySelectorAll('.group-documents a').length, 0);
+  assert.match(rail.textContent, /No documents are available in this topic/);
+
+  visitExplore(view, `#doc=${documentId}`);
+  await view.until(() => status.hidden);
+  assert.equal(mobile.textContent, 'Reference & evidence');
+  assert.equal(mobile.href, '/explore#group=reference-and-evidence');
+  assert.ok(rail.querySelector('[aria-current="page"]'));
+
+  // An older outline can lose its association while a readable chapter remains.
+  alternate.documents = alternate.documents.filter(id => id !== documentId);
+  visitExplore(view, `#doc=${documentId}`);
+  await view.until(() => status.hidden);
+  assert.equal(shell.dataset.view, 'document');
+  assert.equal(content.querySelector('h1').textContent, 'Architecture and trust boundaries');
+  assert.equal(content.querySelector('.breadcrumbs a[href="/explore#group="]').textContent, 'Documentation');
+  assert.equal(mobile.textContent, 'Topic');
+  assert.equal(mobile.href, '/explore#group=');
+  assert.match(rail.textContent, /No documents are available in this topic/);
+  assert.deepEqual(view.sources, []);
+});
+
+test('the Explore reader recovers a stale chapter and follows a present fragment on the same reader', async t => {
+  const view = browser(t, { html: explore, hash: '' });
+  const item = documentation.documents.find(record => record.id === 'docs-architecture');
+  const original = { repository: documentation.repository, parts: item.parts };
+  documentation.repository = '/example/owned-preview/';
+  view.beforeRestore(() => {
+    documentation.repository = original.repository;
+    item.parts = original.parts;
+  });
+  await loadPageScript('explore');
+  assert.equal(view.document.querySelector('#repository-link').href,
+    'https://github.com/example/owned-preview/tree/feature%2Finitial-implementation');
+
+  const content = view.document.querySelector('#document-content');
+  const status = view.document.querySelector('#document-status');
+  const article = view.document.querySelector('#article');
+  const provenance = () => content.querySelector('.document-provenance a').href;
+  const source = 'https://github.com/example/owned-preview/blob/feature%2Finitial-implementation/docs/architecture.md';
+  const fragment = 'distinct-authorities';
+
+  documentation.repository = 'https://github.com/example/owned-preview.git/';
+  item.parts = [{ ...original.parts[0], id: 'stale-chapter' }, ...original.parts.slice(1)];
+  article.scrollTop = 45;
+  visitExplore(view, '#doc=docs-architecture&part=stale-chapter&anchor=missing-heading');
+  await view.until(() => status.hidden);
+  await view.frame(1);
+  assert.equal(content.querySelector('h1').textContent, item.title);
+  assert.equal(article.scrollTop, 0);
+  assert.equal(content.querySelector(`#${fragment}`).scrolledIntoView, undefined);
+  assert.equal(provenance(), source);
+
+  documentation.repository = 'example/owned-preview';
+  item.parts = original.parts;
+  visitExplore(view, `#doc=docs-architecture&part=part-1&anchor=${fragment}`);
+  await view.until(() => status.hidden);
+  await view.frame(2);
+  const heading = content.querySelector('h1');
+  assert.equal(heading.textContent, item.title);
+  assert.equal(content.querySelector(`#${fragment}`).scrolledIntoView, true);
+  assert.equal(view.document.activeElement, heading);
+  assert.equal(status.dataset.state, '');
+  assert.equal(provenance(), source);
+  assert.deepEqual(view.sources, []);
+});
+
+test('the Explore reader refuses an empty or incomplete documentation manifest', async t => {
+  const view = browser(t, { html: explore, hash: '' });
+  const documents = documentation.documents;
+  const topic = groupForDocument('docs-architecture');
+  const topicDocuments = topic.documents;
+  view.beforeRestore(() => {
+    documentation.documents = documents;
+    topic.documents = topicDocuments;
+  });
+
+  documentation.documents = [];
+  await assert.rejects(loadPageScript('explore'), /Documentation manifest is empty/);
+  documentation.documents = documents;
+  topic.documents = topicDocuments.map(id => id === 'docs-architecture' ? 'missing-doc' : id);
+  await assert.rejects(loadPageScript('explore'), /Documentation navigation is incomplete/);
+  assert.equal(view.document.querySelector('#main').dataset.view, undefined);
+  assert.deepEqual(view.sources, []);
 });
 
 test('partial header pages leave unavailable controls alone and preserve English fallback', async t => {

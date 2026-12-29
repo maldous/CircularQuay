@@ -9,6 +9,13 @@ const load = () => import(`./header-search.js?header-page=${++page}`);
 
 test('a partially rendered header stays inactive until all search controls are present', async t => {
   const x = browser(t, { html: header });
+  const unmarkedForm = x.document.querySelector('form');
+  unmarkedForm.removeAttribute('class');
+  await load();
+  assert.equal(unmarkedForm.dataset.searchReady, undefined);
+  assert.equal(x.document.getElementById('site-search').disabled, true);
+  assert.equal(x.document.querySelector('button[type="submit"]').disabled, true);
+
   for (const id of ['site-search', 'site-search-popup', 'site-search-results', 'site-search-status']) {
     x.document.body.innerHTML = header;
     x.document.getElementById(id).remove();

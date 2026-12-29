@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { motionCatalog } from './motion-catalog.js';
 import { normaliseStoryWord, PERSONA_COUNT, STEP_DURATION, createOptionalSchedule, createScenarioSession, createStoryRotation, createVariantRotation, sessionStep, staticScenario, storyReservationSessions } from './scenario-flow.js';
 
 const variants = {
@@ -201,4 +202,65 @@ test('story tokens trim punctuation while retaining Unicode and reference paths'
     ['../docs/guide!', '/docs/guide'], ['!!two words!!', 'two words'],
     ['...', ''], ['', ''], ['a' + '!'.repeat(100_000), 'a'],
   ]) assert.equal(normaliseStoryWord(input), expected);
+});
+
+test('either workload can show the opening optional feature and the next bag stays complete', () => {
+  for (const [value, openingSlot] of [[0.25, 0], [0.75, 1]]) {
+    const random = () => value;
+    const next = createOptionalSchedule({ random });
+    const opening = next();
+    assert.deepEqual(opening, [openingSlot]);
+    const firstBag = [opening, next(), next(), next()];
+    const secondBag = Array.from({ length: 4 }, next);
+    for (const bag of [firstBag, secondBag]) {
+      assert.deepEqual(new Set(bag.map(mask => mask.join(','))), new Set(['', '0', '1', '0,1']));
+      for (const optionalSlots of bag) {
+        const session = createScenarioSession({ variantPools: variants, random, optionalSlots });
+        const optional = session.clauses.filter(clause => clause.legs[0].route.startsWith('optional-'));
+        assert.deepEqual(optional.map(clause => clause.workloadIndex), optionalSlots);
+        assert.equal(new Set(optional.map(clause => clause.legs[0].route)).size, optional.length);
+      }
+    }
+  }
+});
+
+test('a preview without secondary pools keeps both cards distinct across bag refills', () => {
+  const identity = motionCatalog.identity.slice(0, 4);
+  const local = motionCatalog.local.slice(0, 4);
+  const next = createVariantRotation({ variantPools: { identity, local }, random: seeded(31) });
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const [first, second] = [next(), next()];
+    assert.deepEqual(new Set([first.identity, first['identity-2'], second.identity, second['identity-2']]), new Set(identity));
+    assert.deepEqual(new Set([first.local, first.remote, second.local, second.remote]), new Set(local));
+    assert.equal(second.cloud.name, 'illustrative example');
+    assert.equal(second.cloud.asset, '');
+  }
+});
+
+test('a returning preview rotates the previous identity and preserves narration with or without context', () => {
+  const options = { variantPools: motionCatalog, random: () => 0, optionalSlots: [] };
+  const initial = createScenarioSession({ ...options, storyChoice: { personaId: 'new-hire' } });
+  const agent = createScenarioSession({ ...options, previous: initial, storyChoice: { personaId: 'ai-model' } });
+  assert.notEqual(agent.selection.identity.asset, initial.selection.identity.asset);
+  assert.notEqual(agent.selection.identity.asset, agent.selection['identity-2'].asset);
+  assert.match(initial.prefix, /^As a new hire on day one, I need to /);
+  assert.match(agent.prefix, /^As an AI model, my human operator needs to /);
+
+  const context = 'with a waiting build';
+  const withContext = createScenarioSession({ ...options, previous: agent, storyChoice: { personaId: 'ai-model', context } });
+  assert.equal(withContext.prefix, agent.prefix.replace('As an AI model,', `As an AI model ${context},`));
+  assert.equal(withContext.suffix, agent.suffix);
+});
+
+test('a blank variant action does not obscure meaningful copy in the default story reservation', () => {
+  const platform = { name: 'Example Deployment Platform', asset: 'platform.svg', action: '' };
+  const alternate = { name: 'Preview', asset: 'preview.svg', action: 'preview a new release with {name}' };
+  const pools = { ...variants, cloud: [platform, alternate] };
+  const candidates = storyReservationSessions(pools);
+  assert.ok(candidates.every(candidate => candidate.selection.cloud.name === platform.name));
+  const deployClauses = candidates.flatMap(candidate => candidate.clauses).filter(clause => clause.legs[0].route === 'out-cloud');
+  assert.ok(deployClauses.length > 0);
+  assert.ok(deployClauses.every(clause => clause.text === `preview a new release with ${platform.name}`));
+  assert.ok(storyReservationSessions({ ...pools, cloud: [platform] }).some(candidate =>
+    candidate.clauses.some(clause => clause.text === `deploy to ${platform.name}`)));
 });

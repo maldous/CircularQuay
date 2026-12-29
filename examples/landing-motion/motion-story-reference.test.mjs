@@ -61,9 +61,16 @@ test('a layout resize updates the motion paths while playback stays offscreen', 
   assert.equal(root.dataset.playing, 'false');
   assert.equal(view.observers.resize.length, 1);
 
+  const route = svg.querySelector('[data-route="identity"]');
+  const oldPath = route.getAttribute('d');
+  view.document.querySelector('[data-node="identity"]').rect = size(150, 80);
   ecosystem.rect = size(740, 900);
   view.observers.resize[0].callback([{ target: ecosystem, contentRect: ecosystem.rect }]);
   assert.equal(svg.getAttribute('viewBox'), '0 0 740 900');
+  const resizedPath = route.getAttribute('d');
+  assert.notEqual(resizedPath, oldPath);
+  assert.match(resizedPath, /^M150 76 C/);
+  assert.doesNotMatch(resizedPath, /NaN|undefined|Infinity/);
   assert.equal(root.dataset.session, session);
   assert.equal(root.dataset.playing, 'false');
   assert.equal(view.frames.size, 0);
