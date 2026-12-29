@@ -6,8 +6,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-_Static_assert(CMSG_SPACE(sizeof(int)) < CMSG_ALIGN(CMSG_LEN(sizeof(int))) + sizeof(struct cmsghdr),
-               "the control buffer must not fit a second header");
+// A second ancillary header must not fit. Enforce this at compile time
+// for each target ABI using a constant array bound.
+typedef char control_buffer_holds_one_header[
+    CMSG_SPACE(sizeof(int)) < CMSG_ALIGN(CMSG_LEN(sizeof(int))) + sizeof(struct cmsghdr) ? 1 : -1];
 
 static int receive_directory(int channel)
 {

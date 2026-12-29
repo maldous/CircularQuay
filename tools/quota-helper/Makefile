@@ -97,18 +97,20 @@ coverage-ready:
 $(COVERAGE_BIN): | coverage-ready
 	mkdir "$@"
 
+# The four production objects already carry counters. Link their runtime
+# without generating a second coverage inventory for the fixture sources.
 $(COVERAGE_BIN)/test-refusal: tests/refusal.c identity.c quota.h $(OUT)/main-coverage.o | $(COVERAGE_BIN)
-	$(CC) $(WARN) tests/refusal.c "$(OUT)/main-coverage.o" --coverage $(STARTUP_WRAP) -o "$@"
+	$(CC) $(WARN) tests/refusal.c "$(OUT)/main-coverage.o" -lgcov $(STARTUP_WRAP) -o "$@"
 
 $(COVERAGE_BIN)/test-identity-runtime: tests/identity_runtime.c quota.h $(OUT)/identity-coverage.o | $(COVERAGE_BIN)
 	$(CC) $(WARN) -DQUOTA_TEST_WRAP_FORMAT tests/identity_runtime.c "$(OUT)/identity-coverage.o" \
-		--coverage $(IDENTITY_WRAP) -Wl,--wrap=snprintf -o "$@"
+		-lgcov $(IDENTITY_WRAP) -Wl,--wrap=snprintf -o "$@"
 
 $(COVERAGE_BIN)/test-transport: tests/transport.c quota.h $(OUT)/helper-coverage.o | $(COVERAGE_BIN)
-	$(CC) $(WARN) tests/transport.c "$(OUT)/helper-coverage.o" --coverage $(TRANSPORT_WRAP) -o "$@"
+	$(CC) $(WARN) tests/transport.c "$(OUT)/helper-coverage.o" -lgcov $(TRANSPORT_WRAP) -o "$@"
 
 $(COVERAGE_BIN)/test-reply: tests/coverage_main.c tests/kernel.c quota.h $(COVERAGE_OBJECTS) | $(COVERAGE_BIN)
-	$(CC) $(WARN) tests/coverage_main.c tests/kernel.c $(COVERAGE_OBJECTS) --coverage -Wl,--wrap=syscall -o "$@"
+	$(CC) $(WARN) tests/coverage_main.c tests/kernel.c $(COVERAGE_OBJECTS) -lgcov -Wl,--wrap=syscall -o "$@"
 
 test-coverage: $(COVERAGE_BIN)/test-refusal $(COVERAGE_BIN)/test-identity-runtime \
 	$(COVERAGE_BIN)/test-transport $(COVERAGE_BIN)/test-reply
