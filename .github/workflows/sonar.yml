@@ -18,7 +18,7 @@ jobs:
     # This stable name is bound to the protected-branch required check.
     name: Hosted ephemeral SonarQube gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       GOMAXPROCS: '2'
       GOTOOLCHAIN: local

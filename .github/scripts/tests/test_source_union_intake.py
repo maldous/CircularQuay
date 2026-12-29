@@ -259,13 +259,32 @@ class SourceUnionIntakeContracts(unittest.TestCase):
                                 pending_seen.append(pending)
                     return result
                 def wait(seconds):
-                    self.assertEqual(20, seconds)
+                    self.assertEqual(INTAKE.DISCOVERY_INTERVAL, seconds)
                     self.assertEqual(1, observations)
                     self.assertEqual([pending], pending_seen)
                 sleep = mock.Mock(side_effect=wait)
                 self.assertEqual(self.binding, INTAKE.discover(progressing, SOURCE, HEAD, "1", "20", sleep=sleep))
                 self.assertEqual(2, observations)
-                sleep.assert_called_once_with(20)
+                sleep.assert_called_once_with(INTAKE.DISCOVERY_INTERVAL)
+
+    def test_late_original_producer_still_requires_terminal_exact_evidence(self):
+        elapsed = 0
+
+        def observe(path):
+            result = self.discovery_api(path)
+            if elapsed < 1350:
+                if "/workflows/" in path:
+                    result["workflow_runs"][0].update(status="in_progress", conclusion=None)
+                if "/artifacts?" in path:
+                    return {"total_count": 0, "artifacts": []}
+            return result
+
+        def wait(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        self.assertEqual(self.binding, INTAKE.discover(observe, SOURCE, HEAD, "1", "20", sleep=wait))
+        self.assertEqual(1350, elapsed)
 
     def test_discovery_wait_is_bounded_and_ambiguous_originals_refuse(self):
         def pending(path):
@@ -275,7 +294,7 @@ class SourceUnionIntakeContracts(unittest.TestCase):
         sleep = mock.Mock()
         with self.assertRaisesRegex(INTAKE.Refused, "original-not-terminal"):
             INTAKE.discover(pending, SOURCE, HEAD, "1", "20", sleep=sleep)
-        self.assertEqual(39, sleep.call_count)
+        self.assertEqual(INTAKE.DISCOVERY_OBSERVATIONS - 1, sleep.call_count)
         def ambiguous(path):
             if "/workflows/" in path:
                 return {"total_count": 2, "workflow_runs": [run(10), run(11)]}

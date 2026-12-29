@@ -34,6 +34,13 @@ PREFIX = "/repos/" + REPOSITORY
 MAX_JSON = 1 << 20
 MAX_ARCHIVE = 32 << 20
 MAX_CALLS = 128
+# A late native runner and its completed Source job can take most of the
+# tagged workflow's 25-minute queue window. Keep a finite wait for the
+# original, exact PR evidence instead of changing which artifacts qualify.
+DISCOVERY_INTERVAL = 30
+DISCOVERY_OBSERVATIONS = 49
+DISCOVERY_TIMEOUT = 1530
+DISCOVERY_MAX_CALLS = 160
 JOBS = {"linux": "Linux synthetic tests", "macos": "macOS synthetic tests",
         "windows": "Windows synthetic tests", "source": "Source assurance gate"}
 UNION_JOB = "Authoritative complete Source qualification"
@@ -70,10 +77,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 class GitHubRead:
     """Fixed same-repository HTTPS GET only; token never follows a redirect."""
-    def __init__(self, token, deadline):
+    def __init__(self, token, deadline, *, max_calls=MAX_CALLS):
         require(type(token) is str and 0 < len(token) <= 4096 and not any(c.isspace() for c in token))
         self.token = token
         self.deadline = deadline
+        self.max_calls = max_calls
         self.calls = 0
         self.opener = urllib.request.build_opener(NoRedirect())
 
@@ -81,7 +89,7 @@ class GitHubRead:
         require(type(path) is str and path.startswith(PREFIX + "/actions/") and ".." not in path and "#" not in path)
         self.calls += 1
         remaining = self.deadline - time.monotonic()
-        require(self.calls <= MAX_CALLS and remaining > 0, "source-union-api-bound-refused")
+        require(self.calls <= self.max_calls and remaining > 0, "source-union-api-bound-refused")
         request = urllib.request.Request("https://api.github.com" + path, method="GET", headers={
             "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
             "Authorization": "Bearer " + self.token, "User-Agent": "cq-current-source-union"})
@@ -138,7 +146,7 @@ def discover(api, source, head, pr, sonar_run, sleep=time.sleep):
     PC.hex_value(head, 40)
     number(pr)
     sonar = run_matches(api(PREFIX + "/actions/runs/" + number(sonar_run)), head, pr, "sonar")
-    for observation in range(40):
+    for observation in range(DISCOVERY_OBSERVATIONS):
         data = api(PREFIX + "/actions/workflows/source.yml/runs?event=pull_request&head_sha=" + head + "&per_page=100")
         require(type(data.get("total_count")) is int and 0 <= data["total_count"] <= 100)
         require(type(data.get("workflow_runs")) is list and len(data["workflow_runs"]) == data["total_count"])
@@ -177,8 +185,8 @@ def discover(api, source, head, pr, sonar_run, sleep=time.sleep):
                             "source": source, "head": head, "pr": pr, "sonar": sonar, "run": identity,
                             "artifact": outer, "original_jobs": original}
             require(status != "completed", "source-union-artifact-or-producer-unavailable")
-        if observation < 39:
-            sleep(20)
+        if observation + 1 < DISCOVERY_OBSERVATIONS:
+            sleep(DISCOVERY_INTERVAL)
     raise Refused("source-union-original-not-terminal")
 
 
@@ -305,8 +313,11 @@ def main(argv=None):
     parser.add_argument("--linux", type=Path)
     args = parser.parse_args(argv)
     try:
-        api = GitHubRead(os.environ.get("GITHUB_TOKEN"), time.monotonic() + (900 if args.command == "discover" else 120))
-        if args.command == "discover":
+        discovery = args.command == "discover"
+        deadline = time.monotonic() + (DISCOVERY_TIMEOUT if discovery else 120)
+        api = GitHubRead(os.environ.get("GITHUB_TOKEN"), deadline,
+                         max_calls=DISCOVERY_MAX_CALLS if discovery else MAX_CALLS)
+        if discovery:
             source, _ = PC.source_identity(args.source, args.expected_commit)
             binding = discover(api, source, args.head, args.pr, args.sonar_run)
             require(PC.source_identity(args.source, args.expected_commit)[0] == source)
