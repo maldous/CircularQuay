@@ -9,7 +9,18 @@ const get = (document, pointer) => keys(pointer).reduce((value, key) => hasOwn(v
 const label = key => key.replace(/_/g, ' ');
 const groups = { version: 'Version', sources: 'Providers & sources', workloads: 'Workloads, bindings & delivery', grants: 'Authorization grants', mcp: 'MCP identity & access', repository: 'Signed repository & startup', composition: 'Includes, overrides & locks', observability: 'Telemetry & diagnostics', updates: 'Release awareness' };
 let schemaPromise;
-async function loadSchema() { schemaPromise ||= fetch('/local/policy-schema.json').then(r => { if (!r.ok) throw new Error('Bundled schema unavailable'); return r.json(); }); return schemaPromise; }
+async function loadSchema() {
+  // Concurrent views share one read. Only a successful schema stays cached,
+  // so a later visit can recover without discarding the in-memory draft.
+  schemaPromise ||= fetch('/local/policy-schema.json').then(response => {
+    if (!response.ok) throw new Error('Bundled schema unavailable');
+    return response.json();
+  }).catch(error => {
+    schemaPromise = undefined;
+    throw error;
+  });
+  return schemaPromise;
+}
 
 // Unknown roots are intentionally retained in drafts. This boundary produces the
 // complete sidebar markup, so both the key and derived label must be escaped.
@@ -87,7 +98,7 @@ export async function configuration(root, state, hooks) {
     schema = await loadSchema();
   } catch {
     if (ownsLoadingView()) {
-      root.innerHTML = '<main><h1>Schema unavailable</h1><p>Reload the page to try again.</p><a href="#/workbench">Back to workbench</a></main>';
+      root.innerHTML = '<main><h1>Schema unavailable</h1><p>Return to the workbench and reopen Configuration to keep your draft. Reload the page to try again only after saving your work.</p><a href="#/workbench">Back to workbench</a></main>';
     }
     return;
   }

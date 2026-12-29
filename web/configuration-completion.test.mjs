@@ -451,3 +451,158 @@ test('a named synthetic entry retains its schema pattern and escaped editor poin
   assert.deepEqual(x.state.policy, policy);
   assert.equal(x.saves(), 0);
 });
+
+test('live numeric refusals follow three rows through a swap, removal and correction', async t => {
+  const policy = { sources: { draft: { widths: [10, 20, 30], caption: 'Unchanged' } } };
+  const schema = { properties: { sources: { additionalProperties: { properties: {
+    widths: { type: 'array', items: { type: 'number' } }, caption: { type: 'string' },
+  } } } } };
+  const x = await editor(t, policy, schema);
+  const parent = '/sources/draft/widths';
+  const selector = index => `input[data-pointer="${parent}/${index}"]`;
+  const rawWidths = () => [...x.root.querySelectorAll('input[data-type="number"]')].map(input => input.value);
+
+  for (const [index, text] of ['-', '2e', '3.'].entries()) {
+    const input = x.root.querySelector(selector(index));
+    input.value = text;
+    input.oninput({ target: input });
+    assert.equal(input.validationMessage, 'Enter a finite JSON number.');
+  }
+  assert.match(x.root.querySelector('.cfg-message').textContent, /Invalid numeric input retained/);
+  await x.action('move-down', { pointer: `${parent}/0` });
+  assert.deepEqual(x.proposal().sources.draft.widths, [20, 10, 30]);
+  assert.deepEqual(rawWidths(), ['2e', '-', '3.']);
+  await x.action('remove', { pointer: `${parent}/0` });
+  assert.deepEqual(x.proposal().sources.draft.widths, [10, 30]);
+  assert.deepEqual(rawWidths(), ['-', '3.']);
+
+  x.input(selector(1), '31');
+  await x.action('export');
+  assert.equal(x.exports.length, 0);
+  assert.match(x.root.querySelector('.cfg-message').textContent, /Correct or discard invalid numeric input/);
+  x.input(selector(0), '11');
+  await x.action('export');
+  assert.deepEqual(x.exports.at(-1).value, { sources: { draft: { widths: [11, 31], caption: 'Unchanged' } } });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('using the schema type clears invalid child input while retaining an independent sibling error', async t => {
+  const policy = { sources: { draft: { display: { width: 20 }, displayWidth: 40 } } };
+  const schema = { properties: { sources: { additionalProperties: { properties: {
+    display: { type: 'string' }, displayWidth: { type: 'number' },
+  } } } } };
+  const x = await editor(t, policy, schema);
+  const parent = '/sources/draft/display';
+  const width = 'input[data-pointer="/sources/draft/displayWidth"]';
+  x.input(`input[data-pointer="${parent}/width"]`, '-');
+  x.input(width, '4e');
+  await x.action('replace-null', { pointer: parent });
+  assert.deepEqual(x.proposal(), { sources: { draft: { display: '', displayWidth: 40 } } });
+  assert.equal(x.root.querySelector(`input[data-pointer="${parent}/width"]`), null);
+  assert.equal(x.root.querySelector(width).value, '4e');
+  const errors = x.root.querySelector('.cfg-errors').textContent;
+  assert.match(errors, /displayWidth: enter a finite JSON number/);
+  assert.doesNotMatch(errors, /display\/width/);
+  await x.action('export');
+  assert.equal(x.exports.length, 0, 'the sibling error still blocks exporting');
+  x.input(width, '41');
+  await x.action('export');
+  assert.deepEqual(x.exports.at(-1).value, { sources: { draft: { display: '', displayWidth: 41 } } });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('unconstrained list items and map entries use editable neutral values without materializing siblings', async t => {
+  const policy = { sources: { draft: { notes: [null, { caption: 'Preserve' }], labels: { existing: 'Keep' } } } };
+  const schema = { properties: { sources: { additionalProperties: { properties: {
+    notes: { type: 'array' }, labels: { type: 'object' },
+  } } } } };
+  const x = await editor(t, policy, schema);
+  const notes = '/sources/draft/notes';
+  const labels = '/sources/draft/labels';
+  assert.match(x.root.querySelector(`button[data-cfg="replace-null"][data-pointer="${notes}/0"]`).textContent, /Replace null/);
+  await x.action('replace-null', { pointer: `${notes}/0` });
+  await x.action('append', { pointer: notes });
+  assert.deepEqual(x.proposal().sources.draft.notes, ['', { caption: 'Preserve' }, '']);
+  x.input(`select[data-change-type="${notes}/2"]`, 'boolean');
+  assert.equal(x.root.querySelector(`select[data-pointer="${notes}/2"][data-type]`).value, 'false');
+
+  await x.action('map-add', { pointer: labels });
+  const form = x.root.querySelector('#cfg-dialog-form');
+  form.querySelector('input[name="key"]').value = 'local-label';
+  await form.onsubmit({ target: form, preventDefault() {} });
+  const added = `input[data-pointer="${labels}/local-label"]`;
+  assert.equal(x.root.querySelector(added).value, '');
+  x.input(added, 'New label');
+  assert.deepEqual(x.proposal(), { sources: { draft: {
+    notes: ['', { caption: 'Preserve' }, false], labels: { existing: 'Keep', 'local-label': 'New label' },
+  } } });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('repeated file selections in one dialog preserve typed JSON after the newest read fails', async t => {
+  const policy = { sources: { draft: { caption: 'Unchanged' } } };
+  const x = await editor(t, policy, { properties: { sources: { type: 'object' } } });
+  await x.action('import');
+  const field = x.root.querySelector('#cfg-import-file');
+  const text = x.root.querySelector('#cfg-import-text');
+  const error = x.root.querySelector('#cfg-dialog-error');
+  const select = read => field.onchange({ target: { files: [{ size: 64, text: read }] } });
+  let finishOlder;
+  const older = select(() => new Promise(resolve => { finishOlder = resolve; }));
+  const pendingDraft = '{"caption":"Typed locally"}';
+  text.value = pendingDraft;
+  await select(async () => { throw new Error('synthetic read detail'); });
+  assert.equal(text.value, pendingDraft);
+  assert.match(error.textContent, /local file could not be read/);
+  assert.doesNotMatch(error.textContent, /synthetic read detail/);
+  finishOlder('{"caption":"Superseded file"}');
+  await older;
+  assert.equal(text.value, pendingDraft);
+  assert.equal(text.isConnected, true);
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('reopening the editor recovers after an unavailable or unreadable bundled schema', async t => {
+  const x = browser(t, { hash: '#/configuration' });
+  const root = x.document.querySelector('#app');
+  const { configuration } = await import(`./local/configuration.js?retry-schema=${++sequence}`);
+  const policy = { sources: { kept: { description: 'Saved policy' } } };
+  const draft = { sources: { kept: { description: 'Keep this draft' } } };
+  const state = { policy, nativeEditor: { original: structuredClone(policy), document: draft } };
+  const before = structuredClone(state);
+  const hooks = {
+    changed: () => assert.fail('schema recovery must not edit'),
+    save: () => assert.fail('schema recovery must not save'),
+  };
+  const requests = [];
+  const failed = { ok: false };
+  const unreadable = { ok: true, json: async () => { throw new Error('fixture parser detail'); } };
+  const valid = { ok: true, json: async () => ({ properties: { sources: { type: 'object' } } }) };
+  const responses = [failed, unreadable, valid];
+  globalThis.fetch = async path => {
+    requests.push(path);
+    return responses.shift();
+  };
+
+  for (const count of [1, 2]) {
+    await Promise.all([configuration(root, state, hooks), configuration(root, state, hooks)]);
+    assert.equal(root.querySelector('h1').textContent, 'Schema unavailable');
+    assert.match(root.textContent, /Return to the workbench and reopen Configuration to keep your draft/);
+    assert.doesNotMatch(root.textContent, /fixture parser detail/);
+    assert.equal(requests.length, count);
+    assert.deepEqual(state, before);
+  }
+
+  for (let view = 0; view < 2; view++) {
+    await configuration(root, state, hooks);
+    assert.equal(root.querySelector('input[data-pointer="/sources/kept/description"]').value, 'Keep this draft');
+    assert.deepEqual(state, before);
+  }
+  assert.deepEqual(requests, Array(3).fill('/local/policy-schema.json'));
+  assert.deepEqual(x.writes, []);
+});

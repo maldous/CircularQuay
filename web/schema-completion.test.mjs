@@ -113,3 +113,83 @@ test('schema presentation retains base controls when a branch is encountered aga
     ['/width', 'numeric input'],
   ]);
 });
+
+test('a truncated nested JSON list reports its missing separator or closing bracket', () => {
+  const complete = '{"display":[{"caption":"First"},{"caption":"Second"}]}';
+  const original = parseDocument(complete);
+  for (const incomplete of [complete.slice(0, -2), '{"display":[{"caption":"First"} {"caption":"Second"}]}']) {
+    assert.throws(() => parseDocument(incomplete), { message: 'Expected comma or end of array.' });
+  }
+  assert.deepEqual(parseDocument(complete), original);
+});
+
+test('a guided form can propose the first binding without creating it on an unselected workload', () => {
+  const draft = {
+    sources: { labels: { type: 'json', path: './synthetic-labels.json' } },
+    workloads: { preview: { environment: { TITLE: 'Example' } }, sibling: {} },
+  };
+  const original = clone(draft);
+  const schema = { properties: { workloads: { additionalProperties: { properties: {
+    bindings: { type: 'array', items: { type: 'object', required: ['name', 'source', 'field'] } },
+  } } } } };
+  const rows = [{ name: 'preview', environment: 'demo' }, { name: 'sibling', environment: 'other' }];
+  const field = { name: 'CAPTION', environment: 'demo', kind: 'Source binding', source: 'labels', value: 'heading' };
+  const candidate = prepareGuidedPolicyChange(draft, 'variables', field, null, schema, rows);
+  assert.deepEqual(candidate, { ...original, workloads: {
+    preview: { ...original.workloads.preview, bindings: [{ name: 'CAPTION', source: 'labels', field: 'heading' }] },
+    sibling: {},
+  } });
+  assert.throws(() => prepareGuidedPolicyChange(draft, 'variables', { ...field, source: 'absent' }, null, schema, rows), /unknown source absent/);
+  assert.deepEqual(draft, original);
+});
+
+test('guided renaming refuses an occupied name and leaves both original entries intact', () => {
+  const draft = {
+    workloads: { preview: { mode: 'online', title: 'Preview' }, other: { mode: 'offline', title: 'Other' } },
+    sources: { preview: { type: 'json', path: './preview.json' }, other: { type: 'json', path: './other.json' } },
+  };
+  const original = clone(draft);
+  const previous = { name: 'preview' };
+  assert.throws(() => prepareGuidedPolicyChange(draft, 'workloads', { name: 'other', mode: 'online' }, previous, true), /workload with that identifier already exists/);
+  assert.throws(() => prepareGuidedPolicyChange(draft, 'sources', { name: 'other', type: 'json', location: './replacement.json' }, previous, true), /source with that identifier already exists/);
+
+  const workload = prepareGuidedPolicyChange(draft, 'workloads', { name: 'renamed', mode: 'online' }, previous, true);
+  assert.deepEqual(workload.workloads, { other: original.workloads.other, renamed: original.workloads.preview });
+  const source = prepareGuidedPolicyChange(draft, 'sources', { name: 'renamed', type: 'json', location: './replacement.json' }, previous, true);
+  assert.deepEqual(source.sources, { other: original.sources.other, renamed: { type: 'json', path: './replacement.json' } });
+  assert.deepEqual(draft, original);
+});
+
+test('guided source forms preserve type-specific display metadata as an isolated candidate', () => {
+  const blank = { presentation: { title: 'Synthetic preview' } };
+  const original = clone(blank);
+  const schema = { properties: { sources: { additionalProperties: { type: 'object', required: ['type'], properties: {
+    type: { enum: ['env', 'json', 'vault'] }, path: { type: 'string' }, endpoint: { type: 'string' },
+    identity: { enum: ['none', 'token_file'] },
+  } } } } };
+  const next = (name, type, location) => ({ name, type, location });
+  const local = prepareGuidedPolicyChange(blank, 'sources', next('labels', 'env', './preview.env'), null, schema);
+  assert.deepEqual(local.sources.labels, { type: 'env', path: './preview.env', identity: 'none' });
+  const savedLocal = clone(local);
+  const json = prepareGuidedPolicyChange(local, 'sources', next('labels', 'json', './preview.json'), { name: 'labels' }, schema);
+  assert.deepEqual(json.sources.labels, { type: 'json', path: './preview.json' });
+  const savedJson = clone(json);
+  const endpoint = prepareGuidedPolicyChange(json, 'sources', next('example', 'vault', 'https://presentation.invalid/'), null, schema);
+  assert.deepEqual(endpoint.sources, {
+    labels: savedJson.sources.labels,
+    example: { type: 'vault', endpoint: 'https://presentation.invalid/', identity: 'token_file' },
+  });
+  const withExplicitIdentity = { ...endpoint, sources: {
+    ...endpoint.sources, example: { ...endpoint.sources.example, identity: 'none' },
+  } };
+  const savedExplicitIdentity = clone(withExplicitIdentity);
+  const updated = prepareGuidedPolicyChange(withExplicitIdentity, 'sources',
+    next('example', 'vault', 'https://updated-presentation.invalid/'), { name: 'example' }, schema);
+  assert.deepEqual(updated.sources.example, { type: 'vault', endpoint: 'https://updated-presentation.invalid/', identity: 'none' });
+  assert.deepEqual(updated.sources.labels, savedJson.sources.labels);
+  assert.deepEqual(endpoint.presentation, original.presentation);
+  assert.deepEqual(withExplicitIdentity, savedExplicitIdentity);
+  assert.deepEqual(blank, original);
+  assert.deepEqual(local, savedLocal);
+  assert.deepEqual(json, savedJson);
+});
