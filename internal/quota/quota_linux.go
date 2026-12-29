@@ -14,13 +14,17 @@ import (
 )
 
 const (
-	qXGetQuota  = 0x5803
-	qXGetQStatV = 0x5808
+	// Linux QCMD packs the operation above the low byte holding the quota type.
+	quotaCommandShift = 8
+	quotaTypeUser     = 0
+	qXGetQuota        = 0x5803<<quotaCommandShift | quotaTypeUser
+	qXGetQStatV       = 0x5808<<quotaCommandShift | quotaTypeUser
 
 	fsQuotaUserAccount  = 1 << 0
 	fsQuotaUserEnforced = 1 << 1
 	fsUserQuota         = 1 << 0
-	quotaVersion        = 1
+	quotaStatusVersion  = 1
+	diskQuotaVersion    = 1
 	quotaBlockBytes     = 512
 	capSysAdmin         = 21
 	capSysResource      = 24
@@ -156,19 +160,16 @@ func statusForDirectoryWithIdentity(directory, realUID, effectiveUID int, contro
 	if err != nil {
 		return Status{}, err
 	}
-	var stat quotaStatV
-	stat.Version = quotaVersion
-	if err = control(directory, qXGetQStatV, 0, unsafe.Pointer(&stat)); err != nil {
+	stat := quotaStatV{Version: quotaStatusVersion}
+	if err = control(directory, qXGetQStatV, 0, unsafe.Pointer(&stat)); err != nil || stat.Version != quotaStatusVersion {
 		return Status{}, ErrUnsupported
 	}
 	if stat.Flags&fsQuotaUserAccount == 0 || stat.Flags&fsQuotaUserEnforced == 0 {
 		return Status{}, ErrUnenforced
 	}
 	var disk diskQuota
-	disk.Version = quotaVersion
-	disk.Flags = fsUserQuota
-	disk.ID = quotaID
-	if err = control(directory, qXGetQuota, int(disk.ID), unsafe.Pointer(&disk)); err != nil {
+	if err = control(directory, qXGetQuota, int(quotaID), unsafe.Pointer(&disk)); err != nil ||
+		disk.Version != diskQuotaVersion || disk.Flags != fsUserQuota || disk.ID != quotaID {
 		return Status{}, ErrUnsupported
 	}
 	return Status{

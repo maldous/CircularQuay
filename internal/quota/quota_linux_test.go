@@ -12,6 +12,12 @@ import (
 	"unsafe"
 )
 
+// Linux QCMD values for Q_XGETQSTATV and Q_XGETQUOTA with USRQUOTA (0).
+const (
+	abiUserStatusCommand = 0x580800
+	abiUserQuotaCommand  = 0x580300
+)
+
 func TestLinuxQuotaABISizesAndBlockConversion(t *testing.T) {
 	if got := unsafe.Sizeof(quotaStatV{}); got != 160 {
 		t.Fatalf("fs_quota_statv size = %d, want 160", got)
@@ -25,39 +31,73 @@ func TestLinuxQuotaABISizesAndBlockConversion(t *testing.T) {
 }
 
 func TestStatusForDirectoryRequiresFlagsAndReadsCurrentEffectiveUIDQuota(t *testing.T) {
-	control := func(_ int, command, id int, address unsafe.Pointer) error {
+	const directory, uid = 9, 1000
+	control := func(fd, command, id int, address unsafe.Pointer) error {
+		if fd != directory {
+			t.Fatalf("quota query descriptor = %d, want %d", fd, directory)
+		}
 		switch command {
-		case qXGetQStatV:
+		case abiUserStatusCommand:
 			stat := (*quotaStatV)(address)
-			stat.Flags = fsQuotaUserAccount | fsQuotaUserEnforced
-		case qXGetQuota:
-			disk := (*diskQuota)(address)
-			assertCurrentEffectiveQuotaID(t, id, disk)
-			disk.BlockHardLimit = 4
-			disk.BlockCount = 2
-			disk.InodeHardLimit = 7
-			disk.InodeCount = 3
+			if id != 0 || stat.Version != 1 {
+				t.Fatalf("status query ID = %d, version = %d; want 0 and 1", id, stat.Version)
+			}
+			*stat = quotaStatV{Version: 1, Flags: 0x3}
+		case abiUserQuotaCommand:
+			if id != uid {
+				t.Fatalf("quota query ID = %d, want effective UID %d", id, uid)
+			}
+			*(*diskQuota)(address) = diskQuota{
+				Version: 1, Flags: 0x1, ID: uid,
+				BlockHardLimit: 4, BlockCount: 2, InodeHardLimit: 7, InodeCount: 3,
+			}
 		default:
 			t.Fatalf("unexpected quota command: %x", command)
 		}
 		return nil
 	}
-	status, err := statusForDirectoryWithControl(9, control)
+	status, err := statusForDirectoryWithIdentity(directory, uid, uid, control)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.HardBytes != 2048 || status.UsedBytes != 1024 || status.HardInodes != 7 || status.UsedInodes != 3 || !status.UserEnforced {
+	want := Status{HardBytes: 2048, UsedBytes: 1024, HardInodes: 7, UsedInodes: 3, UserEnforced: true}
+	if status != want {
 		t.Fatalf("unexpected quota status: %#v", status)
 	}
 }
 
-func assertCurrentEffectiveQuotaID(t *testing.T, id int, disk *diskQuota) {
-	t.Helper()
-	if id != os.Geteuid() {
-		t.Fatalf("quota query identity = %d, want effective UID %d", id, os.Geteuid())
+func TestStatusForDirectoryRejectsInvalidReturnedABI(t *testing.T) {
+	const uid = 1000
+	cases := []struct {
+		name        string
+		statVersion int8
+		disk        diskQuota
+		wantCalls   int
+	}{
+		{"status version", 2, diskQuota{Version: 1, Flags: 1, ID: uid}, 1},
+		{"quota version", 1, diskQuota{Version: 2, Flags: 1, ID: uid}, 2},
+		{"quota type", 1, diskQuota{Version: 1, Flags: 2, ID: uid}, 2},
+		{"quota ID", 1, diskQuota{Version: 1, Flags: 1, ID: uid + 1}, 2},
 	}
-	if id != int(disk.ID) {
-		t.Fatal("quota query did not use disk quota identity")
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			calls := 0
+			status, err := statusForDirectoryWithIdentity(9, uid, uid, func(_ int, command, _ int, address unsafe.Pointer) error {
+				calls++
+				switch command {
+				case abiUserStatusCommand:
+					*(*quotaStatV)(address) = quotaStatV{Version: test.statVersion, Flags: 0x3}
+				case abiUserQuotaCommand:
+					*(*diskQuota)(address) = test.disk
+				default:
+					t.Fatalf("unexpected quota command: %x", command)
+				}
+				return nil
+			})
+			if status != (Status{}) || !errors.Is(err, ErrUnsupported) || calls != test.wantCalls {
+				t.Fatalf("status = %#v, error = %v, calls = %d; want empty status, ErrUnsupported, %d calls", status, err, calls, test.wantCalls)
+			}
+		})
 	}
 }
 
