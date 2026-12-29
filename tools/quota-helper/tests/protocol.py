@@ -36,7 +36,8 @@ class NativeProtocol(unittest.TestCase):
         self.directory = self.enterContext(owned_fd(self.root, os.O_RDONLY | os.O_DIRECTORY))
 
     def exchange(self, fixture="success", *, packet=REQUEST, rights=None,
-                 kind=socket.SOCK_SEQPACKET, extra_args=(), passcred=False):
+                 kind=socket.SOCK_SEQPACKET, extra_args=(), passcred=False,
+                 omit_fixture_selector=False):
         binary = BUILD / ("cq-quota-helper" if fixture is None else "test-reply")
         client, server = socket.socketpair(socket.AF_UNIX, kind)
         with client, server:
@@ -47,7 +48,7 @@ class NativeProtocol(unittest.TestCase):
                 ancillary = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))] if fds else []
                 self.assertEqual(client.sendmsg([packet], ancillary), len(packet))
             client.shutdown(socket.SHUT_WR)
-            env = {} if fixture is None else {"CQ_TEST_RESULT": fixture}
+            env = {} if fixture is None or omit_fixture_selector else {"CQ_TEST_RESULT": fixture}
             pid = os.posix_spawn(str(binary), [str(binary), *extra_args], env,
                                  file_actions=[(os.POSIX_SPAWN_DUP2, server.fileno(), 4)])
             server.close()
@@ -94,6 +95,10 @@ class NativeProtocol(unittest.TestCase):
         for fixture in ("not-accounted", "not-enforced"):
             with self.subTest(fixture=fixture):
                 self.assertEqual(self.exchange(fixture), failure(2))
+
+    def test_refuse_missing_fixture_selector(self):
+        self.assertEqual(self.exchange(omit_fixture_selector=True), b"")
+        self.assertEqual(self.exchange(""), b"")
 
     def test_only_protocol_descriptor_survives_before_receive(self):
         binary = str(BUILD / "cq-quota-helper")

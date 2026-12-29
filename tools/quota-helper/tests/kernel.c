@@ -13,7 +13,10 @@
 
 static int fixture(const char *name)
 {
-    return strcmp(getenv("CQ_TEST_RESULT"), name) == 0;
+    const char *selected = getenv("CQ_TEST_RESULT");
+    if (!selected || !selected[0])
+        _Exit(EXIT_FAILURE);
+    return strcmp(selected, name) == 0;
 }
 
 long __wrap_syscall(long number, ...)

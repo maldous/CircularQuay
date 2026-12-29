@@ -28,6 +28,22 @@ an explicit unsupported or unenforced response. A real successful enforcement
 test still requires a separately qualified user-quota filesystem and comparison
 with independent byte and inode accounting. Project quotas cannot qualify it.
 
+### Synthetic GCC coverage
+
+Use a matching GCC and gcov, and a fresh absolute output path outside the
+checkout. From this directory, run `make -j1 OUT=<output> CC=<gcc> coverage-notes`.
+Capture the four `*-coverage.gcno` files with `gcov -b -j` in a separate
+notes directory. Run `make -j1 OUT=<output> CC=<gcc> test-coverage` against
+the same objects, then run gcov again in a separate measured directory.
+
+The four production C units are compiled at `-O0` and linked into the
+synthetic fixtures. GCC accumulates counters for each unit in one file.
+Verify the source and tool hashes, preserve both reports, and compare the
+line and branch layouts before interpreting the counts. The coverage
+target refuses an output containing stale counters. Use `make test-synthetic`
+for a separate optimized build with wrapped quota calls. Native enforcement
+evidence is obtained separately.
+
 ## Caller contract
 
 The direct parent creates a private Linux `AF_UNIX` `SOCK_SEQPACKET` socketpair

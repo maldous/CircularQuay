@@ -3,25 +3,30 @@
 #include "../quota.h"
 #include <assert.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 enum { SELF = 101, PARENT = 102, USER = 201, GROUP = 301 };
 enum record_case {
-    VALID, MISSING_SELF, FAILED_READ, EOF_WITH_ERROR, INCOMPLETE_PARENT, CHANGED_PARENT
+    VALID, MISSING_SELF, FAILED_READ, EOF_WITH_ERROR, INCOMPLETE_PARENT, CHANGED_PARENT,
+    MALFORMED_SELF, FORMAT_FAILED, FORMAT_TRUNCATED
 };
 static enum record_case scenario;
 static unsigned parent_reads;
 static unsigned status_opens;
+static const char *malformed_status;
 
-static const char valid_status[] =
-    "Uid:\t201 201 201 201\n"
-    "Gid:\t301 301 301 301\n"
-    "CapInh:\t0000000000000000\n"
-    "CapPrm:\t0000000000000000\n"
-    "CapEff:\t0000000000000000\n"
-    "CapAmb:\t0000000000000000\n";
+#define VALID_UID "Uid:\t201 201 201 201\n"
+#define VALID_GID "Gid:\t301 301 301 301\n"
+#define REMAINING_CAPS \
+    "CapPrm:\t0000000000000000\n" \
+    "CapEff:\t0000000000000000\n" \
+    "CapAmb:\t0000000000000000\n"
+#define VALID_CAPS "CapInh:\t0000000000000000\n" REMAINING_CAPS
+
+static const char valid_status[] = "Name:\tsynthetic\n" VALID_UID VALID_GID VALID_CAPS;
 static const char incomplete_status[] = "Uid:\t201 201 201 201\n";
 
 pid_t __wrap_getpid(void) { return SELF; }
@@ -50,6 +55,23 @@ int __wrap_ferror(FILE *file)
     return scenario == EOF_WITH_ERROR || __real_ferror(file);
 }
 
+#ifdef QUOTA_TEST_WRAP_FORMAT
+// The -O0 coverage object retains both checks on the formatter result.
+int __wrap_snprintf(char *text, size_t size, const char *format, ...)
+{
+    assert(size == 64 && strcmp(format, "/proc/%d/status") == 0);
+    if (scenario == FORMAT_FAILED)
+        return -1;
+    if (scenario == FORMAT_TRUNCATED)
+        return (int)size;
+    va_list arguments;
+    va_start(arguments, format);
+    int result = vsnprintf(text, size, format, arguments);
+    va_end(arguments);
+    return result;
+}
+#endif
+
 FILE *__wrap_fopen(const char *path, const char *mode)
 {
     assert(strcmp(mode, "re") == 0);
@@ -63,6 +85,8 @@ FILE *__wrap_fopen(const char *path, const char *mode)
             cookie_io_functions_t reader = { .read = failed_status_read };
             return fopencookie(NULL, "r", reader);
         }
+        if (scenario == MALFORMED_SELF)
+            return fmemopen((void *)malformed_status, strlen(malformed_status), "r");
     } else {
         assert(strcmp(path, "/proc/102/status") == 0);
         if (scenario == INCOMPLETE_PARENT)
@@ -83,6 +107,26 @@ static void test_peer_refusals(void)
     }
 }
 
+static void test_malformed_records(void)
+{
+    const char *cases[] = {
+        "Uid:\t201 201 201\n" VALID_GID VALID_CAPS,
+        "Uid:\t202 201 201 201\n" VALID_GID VALID_CAPS,
+        "Uid:\t201 202 201 201\n" VALID_GID VALID_CAPS,
+        "Uid:\t201 201 202 201\n" VALID_GID VALID_CAPS,
+        "Uid:\t201 201 201 202\n" VALID_GID VALID_CAPS,
+        VALID_UID "Gid:\t301 302 301 301\n" VALID_CAPS,
+        VALID_UID VALID_GID "CapInh:\t0000000000000001\n" REMAINING_CAPS
+    };
+    scenario = MALFORMED_SELF;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        malformed_status = cases[i];
+        status_opens = parent_reads = 0;
+        assert(check_identity(PARENT, USER, GROUP) == PRIVILEGED);
+        assert(status_opens == 1 && parent_reads == 1);
+    }
+}
+
 int main(void)
 {
     test_peer_refusals();
@@ -92,7 +136,11 @@ int main(void)
         {FAILED_READ, PRIVILEGED, 1, 1},
         {EOF_WITH_ERROR, PRIVILEGED, 1, 1},
         {INCOMPLETE_PARENT, PRIVILEGED, 2, 1},
-        {CHANGED_PARENT, PRIVILEGED, 2, 2}
+        {CHANGED_PARENT, PRIVILEGED, 2, 2},
+#ifdef QUOTA_TEST_WRAP_FORMAT
+        {FORMAT_FAILED, PRIVILEGED, 0, 1},
+        {FORMAT_TRUNCATED, PRIVILEGED, 0, 1},
+#endif
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         scenario = cases[i].input;
@@ -100,5 +148,6 @@ int main(void)
         assert(check_identity(PARENT, USER, GROUP) == cases[i].output);
         assert(status_opens == cases[i].opens && parent_reads == cases[i].parents);
     }
+    test_malformed_records();
     return 0;
 }

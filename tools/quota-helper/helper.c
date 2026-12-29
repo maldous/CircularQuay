@@ -6,6 +6,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+_Static_assert(CMSG_SPACE(sizeof(int)) < CMSG_ALIGN(CMSG_LEN(sizeof(int))) + sizeof(struct cmsghdr),
+               "the control buffer must not fit a second header");
+
 static int receive_directory(int channel)
 {
     unsigned char packet[4];
@@ -17,20 +20,24 @@ static int receive_directory(int channel)
     } control;
     struct msghdr message = {
         .msg_iov = &item, .msg_iovlen = 1,
-        .msg_control = control.bytes, .msg_controllen = sizeof(control)
+        .msg_control = control.bytes, .msg_controllen = sizeof(control.bytes)
     };
     ssize_t length = recvmsg(channel, &message, MSG_CMSG_CLOEXEC);
     // A rejected message terminates the one-shot process, closing every
     // descriptor the kernel delivered, including any truncated rights array.
     if (length != sizeof(packet) || (message.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) ||
-        memcmp(packet, request, sizeof(packet)) != 0)
+        memcmp(packet, request, sizeof(packet)) != 0 ||
+        message.msg_controllen < CMSG_LEN(sizeof(int)))
         return -1;
-    struct cmsghdr *header = CMSG_FIRSTHDR(&message);
-    if (!header || header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS ||
-        header->cmsg_len != CMSG_LEN(sizeof(int)) || CMSG_NXTHDR(&message, header))
+    // Decode the buffer supplied to recvmsg. A complete single descriptor
+    // fills the only control slot, and any truncated control is refused above.
+    struct cmsghdr header;
+    memcpy(&header, control.bytes, sizeof(header));
+    if (header.cmsg_level != SOL_SOCKET || header.cmsg_type != SCM_RIGHTS ||
+        header.cmsg_len != CMSG_LEN(sizeof(int)))
         return -1;
     int dir;
-    memcpy(&dir, CMSG_DATA(header), sizeof(dir));
+    memcpy(&dir, control.bytes + CMSG_LEN(0), sizeof(dir));
     struct stat info;
     if (fstat(dir, &info) != 0 || !S_ISDIR(info.st_mode))
         return -1;

@@ -11,7 +11,7 @@
 enum { CHANNEL = 4, DIRECTORY = 99, PEER = 101, USER = 201, GROUP = 301 };
 enum transport_case {
     NO_OPTION, SHORT_OPTION, WRONG_DOMAIN, NO_PEER, SHORT_PEER,
-    WRONG_LEVEL, WRONG_TYPE, NO_DIRECTORY_INFO, REFUSED_IDENTITY, FAILED_REPLY
+    SHORT_CONTROL, WRONG_LEVEL, WRONG_TYPE, NO_DIRECTORY_INFO, REFUSED_IDENTITY, FAILED_REPLY
 };
 static enum transport_case scenario;
 static unsigned received, inspected, identity_checks, queried, closed, replied;
@@ -57,6 +57,10 @@ ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags)
     header->cmsg_level = scenario == WRONG_LEVEL ? 0 : SOL_SOCKET;
     header->cmsg_type = scenario == WRONG_TYPE ? SCM_CREDENTIALS : SCM_RIGHTS;
     header->cmsg_len = CMSG_LEN(sizeof(int));
+    if (scenario == SHORT_CONTROL) {
+        msg->msg_controllen = CMSG_LEN(0);
+        return (ssize_t)sizeof(request);
+    }
     const int directory = DIRECTORY;
     memcpy(CMSG_DATA(header), &directory, sizeof(directory));
     return (ssize_t)sizeof(request);
@@ -120,6 +124,7 @@ int main(void)
         {WRONG_DOMAIN, 1, 0, 0, 0, 0, 0},
         {NO_PEER, 1, 0, 0, 0, 0, 0},
         {SHORT_PEER, 1, 0, 0, 0, 0, 0},
+        {SHORT_CONTROL, 1, 1, 0, 0, 0, 0},
         {WRONG_LEVEL, 1, 1, 0, 0, 0, 0},
         {WRONG_TYPE, 1, 1, 0, 0, 0, 0},
         {NO_DIRECTORY_INFO, 1, 1, 1, 0, 0, 0},
