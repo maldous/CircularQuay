@@ -606,3 +606,132 @@ test('reopening the editor recovers after an unavailable or unreadable bundled s
   assert.deepEqual(requests, Array(3).fill('/local/policy-schema.json'));
   assert.deepEqual(x.writes, []);
 });
+
+test('the toolbar disclosure retains its state across search renders and restores keyboard focus', async t => {
+  const policy = { sources: { caption: 'Collection label', notes: 'Keep this too' } };
+  const schema = { properties: { sources: { type: 'object', additionalProperties: { type: 'string' } } } };
+  const x = await editor(t, policy, schema);
+  const search = value => {
+    const input = x.root.querySelector('#cfg-search');
+    input.value = value;
+    input.oninput({ target: input });
+    assert.equal(x.document.activeElement, x.root.querySelector('#cfg-search'));
+  };
+  const original = x.root.querySelector('.cfg-more');
+  assert.equal(original.open, false);
+  original.open = true;
+  original.ontoggle();
+
+  search('caption');
+  const replacement = x.root.querySelector('.cfg-more');
+  assert.notEqual(replacement, original);
+  assert.equal(replacement.open, true);
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/caption"]').value, 'Collection label');
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/notes"]'), null);
+
+  let cancelled = false;
+  replacement.onkeydown({ key: 'Escape', preventDefault: () => { cancelled = true; } });
+  assert.equal(cancelled, true);
+  assert.equal(replacement.open, false);
+  assert.equal(x.document.activeElement, replacement.querySelector('summary'));
+  replacement.ontoggle();
+  search('');
+  assert.equal(x.root.querySelector('.cfg-more').open, false);
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/notes"]').value, 'Keep this too');
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+  assert.deepEqual(x.exports, []);
+});
+
+test('desktop navigation and the compact picker share one current section and preserve unsupported labels', async t => {
+  const extra = 'Notes & <index>';
+  const policy = { sources: {}, [extra]: { caption: 'Keep this visible' } };
+  const schema = { properties: { sources: { type: 'object' }, updates: { type: 'object' } } };
+  const x = await editor(t, policy, schema);
+  const picker = () => x.root.querySelector('#cfg-section-picker');
+  const navigation = () => x.root.querySelector('nav[aria-label="Configuration sections"]');
+  function assertCurrent(section, expanded) {
+    const current = [...navigation().querySelectorAll('button[aria-current="page"]')];
+    assert.deepEqual(current.map(button => button.dataset.section), [section]);
+    assert.deepEqual(picker().options.filter(option => option.hasAttribute('selected')).map(option => option.value), [section]);
+    assert.equal(navigation().querySelector('.cfg-nav-advanced').open, expanded);
+  }
+
+  assertCurrent('sources', false);
+  const compact = picker();
+  compact.value = 'updates';
+  await compact.onchange({ target: compact });
+  assertCurrent('updates', true);
+  assert.match(x.root.querySelector('.cfg-section-head').textContent, /Release awareness.*Absent/);
+
+  const option = picker().options.find(item => item.value === extra);
+  const button = navigation().querySelectorAll('button').find(item => item.dataset.section === extra);
+  assert.equal(option.textContent, `Unsupported: ${extra}`);
+  assert.match(button.textContent, /^Unsupported: Notes & <index>configured$/);
+  assert.equal(navigation().querySelector('index'), null);
+  await x.action('section', { section: extra });
+  assertCurrent(extra, false);
+  assert.match(x.root.querySelector('.cfg-section-head').textContent, /Unsupported: Notes & <index>/);
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+});
+
+test('the editor shows explicit null and numeric bounds while a local display toggle preserves value types', async t => {
+  const policy = { sources: { caption: null, width: 4, showLegend: false, palette: ['teal'] } };
+  const schema = { properties: { sources: { type: 'object', properties: {
+    caption: { type: 'string' }, width: { type: 'integer', minimum: 2, maximum: 8 },
+    showLegend: { type: 'boolean' }, palette: { type: 'array' },
+  } } } };
+  const x = await editor(t, policy, schema);
+  const nullAction = x.root.querySelector('button[data-cfg="replace-null"][data-pointer="/sources/caption"]');
+  assert.match(nullAction.closest('.cfg-field').textContent, /Explicit null preserved/);
+  assert.deepEqual([...x.root.querySelectorAll('.cfg-field .cfg-path')].map(path => path.textContent), [
+    '/sources/caption', '/sources/width · min 2 · max 8', '/sources/showLegend', '/sources/palette/0',
+  ]);
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/width"]').getAttribute('inputmode'), 'decimal');
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/palette/0"]').value, 'teal');
+  assert.deepEqual(x.proposal(), policy);
+
+  const toggle = 'select[data-pointer="/sources/showLegend"]';
+  assert.equal(x.root.querySelector(toggle).value, 'false');
+  x.input(toggle, 'true');
+  assert.equal(x.root.querySelector(toggle).value, 'true');
+  assert.equal(x.proposal().sources.showLegend, true);
+  x.input(toggle, 'false');
+  assert.equal(x.root.querySelector(toggle).value, 'false');
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('a duplicate display-label entry keeps the dialog and draft available for correction', async t => {
+  const policy = { sources: { labels: { legend: 'Existing legend' }, caption: 'Keep this sibling' } };
+  const schema = { properties: { sources: { type: 'object', properties: {
+    labels: { type: 'object', additionalProperties: { type: 'string' } }, caption: { type: 'string' },
+  } } } };
+  const x = await editor(t, policy, schema);
+  await x.action('map-add', { pointer: '/sources/labels' });
+  const dialog = x.root.querySelector('#cfg-dialog');
+  const form = dialog.querySelector('form');
+  const entry = form.querySelector('input[name="key"]');
+  const submit = () => form.onsubmit({ target: form, preventDefault() {} });
+  entry.value = 'legend';
+  await submit();
+  assert.equal(x.root.querySelector('#cfg-dialog'), dialog);
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.querySelector('[role="alert"]').textContent, 'This entry already exists. No sibling was overwritten.');
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.changed, []);
+
+  entry.value = 'subtitle';
+  await submit();
+  assert.equal(x.root.querySelector('#cfg-dialog').open, false);
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/labels/subtitle"]').value, '');
+  assert.deepEqual(x.proposal(), { sources: { ...policy.sources, labels: { legend: 'Existing legend', subtitle: '' } } });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+  assert.deepEqual(x.exports, []);
+});

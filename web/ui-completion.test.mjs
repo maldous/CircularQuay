@@ -140,6 +140,83 @@ test('create/edit duplicate refusal/delete confirmation change only browser coll
   const audit = x.observed.state.events; assert.equal(audit.length, 3); assert.deepEqual(Object.keys(audit[0]).sort(), ['actor', 'id', 'name', 'outcome', 'target', 'time']); assert.ok(!JSON.stringify(audit).includes('owned-edit'));
 });
 
+test('the support draft editor presents multiline text and Cancel preserves the saved record', t => {
+  const summary = 'Owned first line\n<fixture> & second line';
+  const x = fixture(t, 'remote', { configure(model) { model.collections.support.rows[0].summary = summary; } });
+  x.route('account/support');
+  const editor = x.node('#editor');
+  const first = x.model.collections.support.rows[0];
+  x.action('inspect', `[data-id="${first.id}"]`);
+  assert.match(editor.textContent, /<fixture> & second line/);
+  assert.equal(editor.querySelector('fixture'), null);
+  assert.equal(editor.querySelector('textarea'), null);
+  x.action('close-dialog');
+
+  x.action('edit', `[data-id="${first.id}"]`);
+  const field = x.node('#record-form textarea[name="summary"]');
+  assert.equal(field.value, summary);
+  assert.equal(field.getAttribute('maxlength'), '1000');
+  assert.equal(field.hasAttribute('required'), true);
+  field.value = 'Unsaved diagnostic note';
+  x.event(x.node('#record-form .dialog-actions [data-action="close-dialog"]'), 'click', { bubbles: true });
+  assert.equal(editor.open, false);
+
+  x.action('create');
+  assert.equal(x.node('#record-form textarea[name="summary"]').value, '');
+  x.action('close-dialog');
+  x.action('edit', `[data-id="${first.id}"]`);
+  assert.equal(x.node('#record-form textarea[name="summary"]').value, summary);
+  assert.deepEqual(x.writes, []);
+});
+
+test('the numeric metadata editor displays bounds and discards an unsaved change on close', t => {
+  const x = fixture(t, 'local', { configure(model) {
+    model.collections.integrations.rows = [{
+      id: 'owned-cli', name: 'CLI', scope: 'Owned local plan', freshness: 12, required: 'optional', status: 'demo',
+    }];
+  } });
+  const saved = structuredClone(x.observed.state);
+  x.route('integrations');
+  const id = '[data-id="owned-cli"]';
+  x.action('edit', id);
+  const field = x.node('#record-form [name="freshness"]');
+  assert.equal(field.type, 'number');
+  assert.equal(field.value, '12');
+  assert.equal(field.getAttribute('min'), '0');
+  assert.equal(field.getAttribute('max'), '1000000');
+  assert.match(field.closest('label').textContent, /Evidence maximum age/);
+  field.value = '20';
+  x.action('close-dialog');
+  x.action('edit', id);
+  assert.equal(x.node('#record-form [name="freshness"]').value, '12');
+  assert.deepEqual(x.observed.state, saved);
+  assert.deepEqual(x.writes, []);
+});
+
+test('the window editor refuses a reversed local preview window and preserves the draft', async t => {
+  const x = fixture(t);
+  const saved = structuredClone(x.observed.state);
+  x.route('windows');
+  x.action('edit', '[data-id="window-1"]');
+  const start = x.node('#record-form [name="starts"]');
+  const end = x.node('#record-form [name="ends"]');
+  assert.equal(start.type, 'datetime-local');
+  assert.equal(end.type, 'datetime-local');
+  start.value = '2027-01-01T12:00';
+  end.value = '2027-01-01T11:00';
+  x.submit('#record-form');
+  await x.drain();
+
+  const message = x.node('#form-error');
+  assert.equal(message.getAttribute('role'), 'alert');
+  assert.equal(message.textContent, 'The window end must be after its start.');
+  assert.equal(x.node('#editor').open, true);
+  assert.equal(start.value, '2027-01-01T12:00');
+  assert.equal(end.value, '2027-01-01T11:00');
+  assert.deepEqual(x.observed.state, saved);
+  assert.deepEqual(x.writes, []);
+});
+
 test('local variable/source constraints refuse authority widening, bad names/references and nonfinite expiry', async t => {
   const x = fixture(t); x.route('variables'); // This alias deliberately routes to the workbench.
   assert.match(x.root.textContent, /Owned workbench/);
@@ -147,6 +224,31 @@ test('local variable/source constraints refuse authority widening, bad names/ref
   const before = structuredClone(x.observed.state.policy); x.node('#record-form [name=name]').value = 'renamed-owned-source'; x.submit('#record-form'); await x.drain();
   assert.ok(x.node('#form-error').textContent); assert.deepEqual(x.observed.state.policy, before);
   x.action('close-dialog'); x.route('inheritance'); x.action('create'); x.node('#record-form [name=name]').value = 'owned-include'; x.node('#record-form [name=sha256]').value = 'NOT-A-PIN'; x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /lowercase SHA-256/);
+});
+
+test('the local policy picker opens the file chooser and retains the unsaved draft', t => {
+  const x = fixture(t);
+  const saved = structuredClone(x.observed.state.policy);
+  x.route('policy');
+  const draft = x.node('#policy-json');
+  draft.value = '{"version":1,"description":"Owned unsaved draft"}';
+  x.event(draft, 'input');
+  const input = x.node('#policy-import');
+  assert.equal(input.type, 'file');
+  assert.equal(input.getAttribute('accept'), 'application/json,.json');
+  let requests = 0;
+  input.addEventListener('click', () => { requests++; });
+  x.action('import-policy');
+  assert.equal(requests, 1);
+  assert.equal(x.node('#policy-json'), draft);
+  assert.equal(draft.value, '{"version":1,"description":"Owned unsaved draft"}');
+  x.action('import-policy');
+  assert.equal(requests, 2);
+  assert.equal(x.node('#policy-json'), draft);
+  x.action('discard-policy');
+  assert.deepEqual(JSON.parse(x.node('#policy-json').value), saved);
+  assert.deepEqual(x.observed.state.policy, saved);
+  assert.deepEqual(x.writes, []);
 });
 
 test('native-policy JSON validation covers every refusal without replacing accepted policy or discarding draft', async t => {
