@@ -213,8 +213,8 @@ func openSelectionFileFrom(directory int, name string, owner, mode uint32, reope
 	return file, initial, nil
 }
 
-func closeSelectionResource(close func() error, result *error) {
-	if err := close(); err != nil && *result == nil {
+func closeSelectionResource(closeResource func() error, result *error) {
+	if err := closeResource(); err != nil && *result == nil {
 		*result = ErrUnsupported
 	}
 }

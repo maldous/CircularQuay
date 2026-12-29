@@ -14,9 +14,10 @@ import (
 const retainedScriptSource = ". /dev/fd/3"
 
 func scriptExecutionAllowed(file *os.File, resolved string) bool {
-	if file == nil || !filepath.IsAbs(resolved) {
+	if !filepath.IsAbs(resolved) {
 		return false
 	}
+	// SyscallConn rejects a nil file. Control checks that it remains open.
 	held, err := file.SyscallConn()
 	if err != nil {
 		return false
