@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -337,7 +336,7 @@ func classifyTransport(caller, bounded context.Context, err error) error {
 	if boundedRequestTimeout(bounded, err) {
 		return fault.New(fault.Unavailable, "provider_timeout")
 	}
-	if positiveConnectionFailure(err) {
+	if positiveConnectionFailure(err, nativeSocketErrors{}) {
 		return fault.New(fault.Unavailable, "provider_connection")
 	}
 	return fault.New(fault.Trust, "provider_transport")
@@ -355,15 +354,6 @@ func tlsTransportFailure(err error) bool {
 
 func boundedRequestTimeout(bounded context.Context, err error) bool {
 	return bounded.Err() == context.DeadlineExceeded && errors.Is(err, context.DeadlineExceeded)
-}
-
-func positiveConnectionFailure(err error) bool {
-	var dns *net.DNSError
-	if errors.As(err, &dns) {
-		return dns.Timeout() || dns.Temporary()
-	}
-	var op *net.OpError
-	return errors.As(err, &op) && (op.Timeout() || knownConnectionErrno(err))
 }
 
 // ReadCredentialFile reads a bounded private regular file, never a symlink.

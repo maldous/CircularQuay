@@ -2,20 +2,10 @@
 
 package transport
 
-import (
-	"errors"
-	"syscall"
-)
+import "syscall"
 
-func knownConnectionErrno(err error) bool {
-	for _, value := range nativeConnectionErrnos() {
-		if errors.Is(err, value) {
-			return true
-		}
-	}
-	return false
-}
+type nativeSocketErrors struct{}
 
-func nativeConnectionErrnos() []error {
+func (nativeSocketErrors) values() []error {
 	return []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ETIMEDOUT, syscall.ENETUNREACH, syscall.EHOSTUNREACH}
 }
