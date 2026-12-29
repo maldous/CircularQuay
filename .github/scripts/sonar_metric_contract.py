@@ -159,19 +159,32 @@ def coverage_breakdown(data: bytes) -> dict[str, Any]:
     return document
 
 
-def exact_coverage_counts(project: dict[str, Any], prefix: str) -> tuple[int, int] | None:
-    required = tuple(project.get(prefix + name) for name in (
+def exact_coverage_counts(values: dict[str, Any], prefix: str) -> tuple[int, int, int, int] | None:
+    required = tuple(values.get(prefix + name) for name in (
         "lines_to_cover", "uncovered_lines", "conditions_to_cover",
     ))
     if any(value is None for value in required):
         return None
     lines, missed_lines, conditions = map(exact_count, required)
-    uncovered_conditions = project.get(prefix + "uncovered_conditions")
+    uncovered_conditions = values.get(prefix + "uncovered_conditions")
     if uncovered_conditions is None and conditions != 0:
         return None
     missed_conditions = 0 if uncovered_conditions is None else exact_count(uncovered_conditions)
-    require(lines + conditions > 0 and missed_lines <= lines and missed_conditions <= conditions)
-    return lines + conditions, missed_lines + missed_conditions
+    require(missed_lines <= lines and missed_conditions <= conditions)
+    return lines, missed_lines, conditions, missed_conditions
+
+
+def new_file_counts(files: list[Any]) -> tuple[int, ...] | None:
+    """Sum each exact new-code counter without converting absent scopes to zero."""
+    totals = [0, 0, 0, 0]
+    for file in files:
+        require(isinstance(file, dict) and isinstance(file.get("measures"), dict))
+        counts = exact_coverage_counts(file["measures"], "new_")
+        if counts is None:
+            return None
+        for index, count in enumerate(counts):
+            totals[index] += count
+    return tuple(totals)
 
 
 def exact_coverage_failure(
@@ -188,13 +201,20 @@ def exact_coverage_failure(
             return family.missing
         for name in family.metrics:
             require(percentage({"value": project[name]}, False) == percentage(measures[name], name.startswith("new_")))
-        total, missed = overall
+        lines, missed_lines, conditions, missed_conditions = overall
+        total, missed = lines + conditions, missed_lines + missed_conditions
+        new_lines, new_missed_lines, new_conditions, new_missed_conditions = new_code
+        require(total > 0 and new_lines + new_conditions > 0)
         weighted = document.get("weighted_counts")
         require(isinstance(weighted, dict) and type(weighted.get("total")) is int and type(weighted.get("covered")) is int)
         require(weighted["total"] == total and weighted["covered"] == total - missed)
+        file_counts = new_file_counts(document["files"])
+        if file_counts is None:
+            return family.missing
+        require(file_counts == new_code)
     except (ValueError, RecursionError):
         return family.invalid
-    return family.failed if missed or new_code[1] else None
+    return family.failed if missed or new_missed_lines or new_missed_conditions else None
 
 
 def evaluate_metrics(data: bytes, breakdown: bytes | None) -> tuple[str, ...]:

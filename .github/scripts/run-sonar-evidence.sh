@@ -1148,15 +1148,16 @@ else
   printf 'input_metadata=unavailable\n' >"$evidence/metric-contract-outcome.txt"
   fail "sonar-metric-input-metadata-unavailable"
 fi
-breakdown_input_bytes="$( { wc -c <"$evidence/coverage-breakdown.json"; } 2>>"$state/metric-contract.stderr")"
 breakdown_input_sha=""
-if [[ "$breakdown_input_bytes" =~ ^[0-9]+$ ]] && (( breakdown_input_bytes > 0 && breakdown_input_bytes <= 8388608 )); then
-  breakdown_input_sha="$( { sha256sum <"$evidence/coverage-breakdown.json"; } 2>>"$state/metric-contract.stderr" | awk '{print $1}')"
+if breakdown_input_bytes="$( { wc -c <"$evidence/coverage-breakdown.json"; } 2>>"$state/metric-contract.stderr")" &&
+  [[ "$breakdown_input_bytes" =~ ^[0-9]+$ ]] && (( breakdown_input_bytes > 0 && breakdown_input_bytes <= 8388608 )); then
+  breakdown_input_sha="$( { sha256sum <"$evidence/coverage-breakdown.json"; } 2>>"$state/metric-contract.stderr" | awk '{print $1}')" || breakdown_input_sha=""
 fi
 if [[ "$breakdown_input_sha" =~ ^[0-9a-f]{64}$ && "$breakdown_input_bytes" =~ ^[0-9]+$ ]]; then
   printf 'breakdown_sha256=%s\nbreakdown_bytes=%s\n' "$breakdown_input_sha" "$breakdown_input_bytes" >>"$evidence/metric-contract-outcome.txt"
 else
   printf 'breakdown_metadata=unavailable\n' >>"$evidence/metric-contract-outcome.txt"
+  fail "sonar-coverage-breakdown-input-metadata-unavailable"
 fi
 metric_failures="$(env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 "$CQ_ANALYZER_PYTHON" -I -S .github/scripts/sonar_metric_contract.py "$evidence/metrics.json" "$evidence/coverage-breakdown.json" 2>"$state/metric-contract.stderr")"
 metric_status=$?

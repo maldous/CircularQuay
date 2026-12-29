@@ -42,16 +42,19 @@ def encoded(document: object) -> bytes:
 
 def breakdown() -> dict:
     """Use a complete synthetic readback with enough outcomes for rounding."""
+    new_counts = {
+        "new_lines_to_cover": "25000", "new_uncovered_lines": "0",
+        "new_conditions_to_cover": "5000", "new_uncovered_conditions": "0",
+    }
     return {
         "schema": "cq-sonar-coverage-breakdown/1", "status": "complete",
         "revision": "a" * 40, "tree": "b" * 40, "analysis_id": "00000000-0000-0000-0000-000000000001",
         "indexed_files": 1, "public_tracked_files": 1, "untracked_indexed_files": 0, "pages": 1,
-        "files": [{"path": "synthetic.go", "blob": "c" * 40, "language": "go"}],
+        "files": [{"path": "synthetic.go", "blob": "c" * 40, "language": "go", "measures": dict(new_counts)}],
         "project": {
             "coverage": "100.0", "lines_to_cover": "30000", "uncovered_lines": "0",
             "conditions_to_cover": "10000", "uncovered_conditions": "0",
-            "new_coverage": "100.0", "new_lines_to_cover": "25000", "new_uncovered_lines": "0",
-            "new_conditions_to_cover": "5000", "new_uncovered_conditions": "0",
+            "new_coverage": "100.0", **new_counts,
         },
         "weighted_counts": {"covered": 40000, "total": 40000},
     }
@@ -102,6 +105,8 @@ class SonarMetricContracts(unittest.TestCase):
                 receipt["project"][name] = "1"
                 if not name.startswith("new_"):
                     receipt["weighted_counts"]["covered"] -= 1
+                else:
+                    receipt["files"][0]["measures"][name] = "1"
                 self.assertEqual(("sonar-coverage-not-100",), METRICS.evaluate_metrics(primary, encoded(receipt)))
 
     def test_condition_misses_are_optional_only_with_explicit_zero_denominator(self) -> None:
@@ -115,9 +120,46 @@ class SonarMetricContracts(unittest.TestCase):
                 project[prefix + "conditions_to_cover"] = "0"
                 if not prefix:
                     receipt["weighted_counts"] = {"covered": 30000, "total": 30000}
+                else:
+                    file_counts = receipt["files"][0]["measures"]
+                    file_counts["new_conditions_to_cover"] = "0"
+                    del file_counts["new_uncovered_conditions"]
                 self.assertEqual((), METRICS.evaluate_metrics(primary, encoded(receipt)))
                 del project[prefix + "conditions_to_cover"]
                 self.assertEqual(("sonar-coverage-evidence-missing",), METRICS.evaluate_metrics(primary, encoded(receipt)))
+
+    def test_new_project_counts_match_each_file_counter_sum(self) -> None:
+        primary = encoded(response())
+        receipt = breakdown()
+        first = receipt["files"][0]
+        second = copy.deepcopy(first)
+        second["path"] = "other.go"
+        first["measures"].update(new_lines_to_cover="24000", new_conditions_to_cover="4000")
+        second["measures"].update(new_lines_to_cover="1000", new_conditions_to_cover="1000")
+        receipt["files"].append(second)
+        receipt["indexed_files"] = receipt["public_tracked_files"] = 2
+        self.assertEqual((), METRICS.evaluate_metrics(primary, encoded(receipt)))
+        for counter in ("new_lines_to_cover", "new_uncovered_lines", "new_conditions_to_cover", "new_uncovered_conditions"):
+            with self.subTest(counter=counter):
+                incorrect = copy.deepcopy(receipt)
+                values = incorrect["files"][1]["measures"]
+                values[counter] = str(int(values[counter]) + 1)
+                self.assertEqual(("sonar-coverage-evidence-invalid",), METRICS.evaluate_metrics(primary, encoded(incorrect)))
+
+    def test_missing_file_scope_remains_unqualified(self) -> None:
+        primary = encoded(response())
+        receipt = breakdown()
+        counters = receipt["files"][0]["measures"]
+        del counters["new_uncovered_conditions"]
+        self.assertEqual(("sonar-coverage-evidence-missing",), METRICS.evaluate_metrics(primary, encoded(receipt)))
+        unknown = {name: None for name in counters}
+        unknown["new_uncovered_conditions"] = None
+        receipt = breakdown()
+        receipt["files"].append({"path": "unknown.go", "measures": unknown})
+        receipt["indexed_files"] = receipt["public_tracked_files"] = 2
+        self.assertEqual(("sonar-coverage-evidence-missing",), METRICS.evaluate_metrics(primary, encoded(receipt)))
+        receipt["files"][1]["measures"] = dict.fromkeys(unknown, "0")
+        self.assertEqual((), METRICS.evaluate_metrics(primary, encoded(receipt)))
 
     def test_exact_coverage_refuses_malformed_incomplete_or_conflicting_receipts(self) -> None:
         primary = encoded(response())
@@ -415,6 +457,30 @@ class SonarMetricContracts(unittest.TestCase):
                     '"$evidence/metrics.json" "$evidence/coverage-breakdown.json" 2>"$state/metric-contract.stderr")"')
         self.assertEqual([expected], lines)
         self.assertEqual(1, workflow.count('"$CQ_ANALYZER_PYTHON" -I -S .github/scripts/sonar_metric_contract.py'))
+
+    def test_workflow_fails_when_breakdown_hash_command_fails(self) -> None:
+        workflow = (SCRIPT.parent / "run-sonar-evidence.sh").read_text()
+        start = workflow.index('breakdown_input_sha=""\n')
+        end = workflow.index("\nmetric_failures=", start)
+        snippet = workflow[start:end]
+        setup = """set -uo pipefail
+evidence="$1"
+state="$1"
+result=0
+fail() { printf '%s\\n' "$1"; result=1; }
+sha256sum() { printf '%064d  -\\n' 0; return 1; }
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_breakdown(root)
+            process = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", setup + snippet + '\nexit "$result"\n', "fixture", str(root)],
+                env={"PATH": os.defpath}, cwd=root, capture_output=True, text=True, timeout=5, check=False,
+            )
+            self.assertEqual(1, process.returncode)
+            self.assertEqual("sonar-coverage-breakdown-input-metadata-unavailable\n", process.stdout)
+            self.assertEqual("", process.stderr)
+            self.assertEqual("breakdown_metadata=unavailable\n", (root / "metric-contract-outcome.txt").read_text())
 
     def set_percentage(self, document: dict, index: int, value: object) -> None:
         measure = document["component"]["measures"][index]

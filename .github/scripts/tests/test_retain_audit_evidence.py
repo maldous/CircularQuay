@@ -252,7 +252,7 @@ class RetentionContracts(unittest.TestCase):
             RETAIN.retain(self.source, self.audit, self.source / "new", self.commit)
 
     def test_cli_preserves_retention_only_success_and_constant_failure(self) -> None:
-        command = [sys.executable, str(SCRIPT), "--source", str(self.source),
+        command = [sys.executable, "-B", str(SCRIPT), "--source", str(self.source),
                    "--audit", str(self.audit), "--output", str(self.output),
                    "--expected-commit", self.commit]
         result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -289,7 +289,8 @@ class SourceProducerContracts(unittest.TestCase):
             "version": 1, "profile": "source", "commit": self.commit,
             "source": {"commit": self.commit, "tree": self.tree, "manifest_sha256": "3" * 64},
             "passed": False, "production_qualified": False,
-            "checks": [{"name": "statement_coverage", "status": "failed", "required": True}],
+            "checks": [{"name": "statement_coverage", "status": "failed", "required": True,
+                        "code": "coverage_below_100_percent"}],
             "coverage_provenance": dict(self.provenance), "coverage": dict(self.summary),
             "limitations": ["private fixture note"],
         }
@@ -403,6 +404,42 @@ class SourceProducerContracts(unittest.TestCase):
                 with self.assertRaises(RETAIN.InvalidEvidence):
                     self.retain()
                 self.assertFalse(self.output.exists())
+
+    def test_producer_requires_unique_required_check_agreeing_with_incomplete_coverage(self) -> None:
+        check = self.report["checks"][0]
+        cases = (
+            [],
+            [check, check],
+            [dict(check, required=False)],
+            [{"name": "statement_coverage", "status": "passed", "required": True}],
+            [dict(check, code="coverage_missing_or_invalid")],
+        )
+        for checks in cases:
+            with self.subTest(checks=checks):
+                self.report["checks"] = checks
+                self.write_inputs()
+                with self.assertRaises(RETAIN.InvalidEvidence):
+                    self.retain()
+                self.assertFalse(self.output.exists())
+
+    def test_producer_requires_passed_check_for_complete_coverage(self) -> None:
+        self.raw = self.raw.replace(b"2.1,2.9 1 0", b"2.1,2.9 1 4")
+        self.canonical = self.canonical.replace(b"2.1,2.9 1 0", b"2.1,2.9 1 4")
+        provenance = self.report["coverage_provenance"]
+        for name, data in (("raw", self.raw), ("canonical", self.canonical)):
+            provenance[name + "_sha256"] = hashlib.sha256(data).hexdigest()
+            provenance[name + "_bytes"] = len(data)
+        self.report["coverage"] = dict(self.summary, covered_statements=3, statement_percent=100)
+        self.write_inputs()
+        with self.assertRaises(RETAIN.InvalidEvidence):
+            self.retain()
+        self.assertFalse(self.output.exists())
+
+        self.report["checks"] = [{"name": "statement_coverage", "status": "passed", "required": True}]
+        self.write_inputs()
+        result = self.retain()
+        self.assertFalse(result["audit_passed"])
+        self.assertEqual(self.canonical, (self.output / "coverage.out").read_bytes())
 
     def test_producer_requires_report_source_to_match_checkout(self) -> None:
         original = self.report["source"]

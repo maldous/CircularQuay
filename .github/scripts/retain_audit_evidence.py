@@ -211,7 +211,8 @@ def verify_coverage_bytes(content: bytes, provenance: dict[str, object], name: s
     require(hashlib.sha256(content).hexdigest() == digest)
 
 
-def verify_coverage_accounting(summary: object, content: bytes, tracked: set[str]) -> None:
+def verify_coverage_accounting(report: dict[str, object], content: bytes, tracked: set[str]) -> None:
+    summary = report.get("coverage")
     require(isinstance(summary, dict))
     blocks = PC.profile(content, tracked)
     covered = sum(statements for statements, executions in blocks.values() if executions > 0)
@@ -219,6 +220,10 @@ def verify_coverage_accounting(summary: object, content: bytes, tracked: set[str
     for name, count in (("covered_statements", covered), ("total_statements", total)):
         reported = summary.get(name)
         require(type(reported) is int and reported == count)
+    checks = [check for check in report["checks"] if check.get("name") == "statement_coverage"]
+    require(len(checks) == 1 and checks[0].get("required") is True)
+    expected = ("passed", None) if covered == total else ("failed", "coverage_below_100_percent")
+    require((checks[0].get("status"), checks[0].get("code")) == expected)
 
 
 def producer_coverage(raw: bytes, report: dict[str, object], tracked: set[str]) -> bytes:
@@ -228,7 +233,7 @@ def producer_coverage(raw: bytes, report: dict[str, object], tracked: set[str]) 
     verify_coverage_bytes(raw, provenance, "raw", MAX_RAW_COVERAGE)
     content = PC.canonical_coverage(raw, tracked)
     verify_coverage_bytes(content, provenance, "canonical", MAX_COVERAGE)
-    verify_coverage_accounting(report.get("coverage"), content, tracked)
+    verify_coverage_accounting(report, content, tracked)
     return content
 
 
