@@ -66,6 +66,14 @@ test('actual site bootstrap and compact explore entry are page-local and dispose
 });
 
 const searchMarkup = '<form class="header-search"><input id="site-search"><button type="submit" disabled></button><div id="site-search-popup" hidden><div id="site-search-results" role="grid"></div><p id="site-search-status"></p></div></form>';
+function assertSearchStatusOnly(x, text) {
+  const input = x.document.querySelector('#site-search');
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+  assert.equal(input.getAttribute('aria-activedescendant'), null);
+  assert.equal(x.document.querySelector('#site-search-popup').hidden, false);
+  assert.equal(x.document.querySelector('#site-search-results').hidden, true);
+  assert.match(x.document.querySelector('#site-search-status').textContent, text);
+}
 async function suggestions(x) { await x.until(() => /suggestions available|No matching/.test(x.document.querySelector('#site-search-status').textContent)); }
 test('real header search handles keyboard completion, navigation, debounce and outside dismissal without query transport', async t => {
   const x = browser(t, { html: searchMarkup }); const requests = []; globalThis.fetch = publicHelpFetcher(requests); await load('header-search.js'); const input = x.document.querySelector('#site-search'); const form = x.document.querySelector('form'); const popup = x.document.querySelector('#site-search-popup'); const list = x.document.querySelector('#site-search-results');
@@ -74,14 +82,18 @@ test('real header search handles keyboard completion, navigation, debounce and o
   input.value = 'policy'; x.event(input, 'input'); await x.advance(100); await suggestions(x); x.event(list.children[0], 'mousemove', { bubbles: true }); const down = x.event(list.children[0], 'pointerdown', { bubbles: true }); assert.equal(down.defaultPrevented, true); list.children[0].click(); assert.ok(x.location.href);
   x.event(input, 'keydown', { key: 'Escape' }); assert.equal(popup.hidden, true); x.event(input, 'keydown', { key: 'ArrowDown' }); await suggestions(x); x.event(form, 'submit'); assert.ok(x.location.href);
   x.document.body.focus(); x.event(form, 'focusout'); await x.advance(0); assert.equal(popup.hidden, true); input.value = ''; x.event(input, 'input'); assert.equal(x.document.querySelector('#site-search-status').textContent, '');
-  input.value = 'OWNED_QUERY_NEVER_SENT'; x.event(form, 'submit'); await suggestions(x); assert.equal(list.children.length, 0); x.event(x.document.body, 'pointerdown', { bubbles: true }); assert.equal(popup.hidden, true); assert.ok(requests.every(row => !row.path.includes('OWNED_QUERY')));
+  input.value = 'OWNED_QUERY_NEVER_SENT'; x.event(form, 'submit'); await suggestions(x); assert.equal(list.children.length, 0); assertSearchStatusOnly(x, /No matching/); x.event(x.document.body, 'pointerdown', { bubbles: true }); assert.equal(popup.hidden, true); assert.ok(requests.every(row => !row.path.includes('OWNED_QUERY')));
 });
 
 test('header errors retry and settled searches close without changing unrelated controls', async t => {
   const x = browser(t, { html: searchMarkup }); let fail = true; const requests = [];
   globalThis.fetch = publicHelpFetcher(requests, { transform: bytes => fail ? Buffer.from('BAD') : bytes });
   await load('header-search.js'); const input = x.document.querySelector('#site-search'); input.value = 'policy'; x.event(input, 'keydown', { key: 'ArrowDown' }); await x.until(() => /unavailable/.test(x.document.querySelector('#site-search-status').textContent));
-  fail = false; x.event(input, 'input'); await x.advance(100); await suggestions(x); x.event(input, 'keydown', { key: 'Escape' }); assert.equal(x.document.querySelector('#site-search-popup').hidden, true);
+  assertSearchStatusOnly(x, /unavailable/);
+  fail = false; x.event(input, 'input'); await x.advance(100); await suggestions(x);
+  assert.equal(x.document.querySelector('#site-search-results').hidden, false);
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  x.event(input, 'keydown', { key: 'Escape' }); assert.equal(x.document.querySelector('#site-search-popup').hidden, true);
   x.document.body.innerHTML = ''; await load('header-search.js'); assert.equal(x.document.querySelector('#site-search'), null);
 });
 
@@ -102,6 +114,7 @@ test('cold held header success and failure completions cannot reopen an escaped 
     // this actual fetch gate. The old query is cancelled while still pending.
     await load('header-search.js'); const input = x.document.querySelector('#site-search'); input.value = 'policy'; x.event(input, 'keydown', { key: 'ArrowDown' });
     await x.until(() => requests.length === 1); assert.equal(fetchCompleted, false);
+    assertSearchStatusOnly(x, /Searching locally/);
     x.event(input, 'keydown', { key: 'Escape' }); release();
     await x.until(() => fails ? fetchCompleted : digestsCompleted >= 3);
     assert.equal(x.document.querySelector('#site-search-popup').hidden, true);

@@ -50,6 +50,12 @@ function initialise() {
     [...list.children].forEach((item, position) => item.setAttribute('aria-selected', String(position === active)));
     if (active >= 0) list.children[active]?.scrollIntoView({ block: 'nearest' });
   };
+  const showPopup = () => {
+    popup.hidden = false;
+    list.hidden = list.children.length === 0;
+    input.setAttribute('aria-expanded', String(!list.hidden));
+    setActive(list.hidden ? -1 : 0);
+  };
   const render = () => {
     list.replaceChildren(...results.map((item, index) => {
       // Each rich result is one selectable row. Focus stays in the editable input.
@@ -66,21 +72,21 @@ function initialise() {
       row.append(cell);
       return row;
     }));
-    popup.hidden = false; input.setAttribute('aria-expanded', 'true'); setActive(results.length ? 0 : -1);
+    showPopup();
     status.textContent = results.length ? `${results.length} suggestions available.` : 'No matching guides or documentation.';
   };
   const search = async () => {
     const query = input.value.trim(); const current = ++request;
     if (!query) { results = []; status.textContent = ''; close(); return; }
     status.textContent = 'Searching locally…';
-    list.replaceChildren(); popup.hidden = false; input.setAttribute('aria-expanded', 'true');
+    list.replaceChildren(); showPopup();
     try {
       const [help, guides] = await Promise.all([store.search(query), Promise.resolve(documentationSuggestions(query))]);
       if (current !== request) return;
       results = mergeSuggestions(help, guides); render();
     } catch {
       if (current !== request) return;
-      results = []; list.replaceChildren(); popup.hidden = false; input.setAttribute('aria-expanded', 'true'); status.textContent = 'Search is unavailable. Try typing again.';
+      results = []; list.replaceChildren(); showPopup(); status.textContent = 'Search is unavailable. Try typing again.';
     }
   };
   const open = index => { const item = typeof index === 'object' ? index : results[index < 0 ? 0 : index]; if (item) location.href = item.href; };
