@@ -15,6 +15,7 @@ int main(void)
     assert(!status_field("CapEff:\t0000000000200000\n", 101, 201));
     assert(!status_field("CapAmb:\t0000000000000002\n", 101, 201));
     assert(!status_field("CapInh:\tbad\n", 101, 201));
+    assert(!unprivileged(-1, getuid(), getgid()));
     assert(check_identity(getppid(), 0, getgid()) == PRIVILEGED);
     assert(check_identity(getppid(), getuid(), 0) == PRIVILEGED);
     assert(check_identity(getpid(), getuid(), getgid()) == PRIVILEGED);

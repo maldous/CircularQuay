@@ -20,6 +20,10 @@ $(OUT)/test-reply: $(SOURCES) quota.h tests/kernel.c | $(OUT)
 $(OUT)/test-identity: tests/identity.c identity.c quota.h | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) tests/identity.c $(LDFLAGS) -o "$@"
 
-test: $(BIN) $(OUT)/test-reply $(OUT)/test-identity
+$(OUT)/test-refusal: tests/refusal.c identity.c main.c quota.h | $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) tests/refusal.c $(LDFLAGS) -o "$@"
+
+test: $(BIN) $(OUT)/test-reply $(OUT)/test-identity $(OUT)/test-refusal
+	"$(OUT)/test-refusal"
 	"$(OUT)/test-identity"
 	python3 -I -B tests/protocol.py "$(OUT)"
