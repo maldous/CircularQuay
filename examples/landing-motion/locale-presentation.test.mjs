@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { browser } from '../../web/coverage-dom-fixture.test.mjs';
+
+const storageKey = 'circularquay-motion-language';
+const englishNotice = 'Sign-in isn’t connected in this local design preview.';
+const arabicNotice = 'تسجيل الدخول غير متصل في معاينة التصميم المحلية هذه.';
+
+function selectLocale(view, select, value) {
+  select.value = value;
+  view.event(select, 'change');
+}
+
+function assertLocale(view, language, direction, headingText) {
+  assert.equal(view.document.documentElement.lang, language);
+  assert.equal(view.document.documentElement.dir, direction);
+  assert.equal(view.document.querySelector('[data-i18n="title1"]').textContent, headingText);
+  assert.equal(view.document.querySelector('[data-i18n="page-only"]').textContent, 'Local annotation');
+}
+
+test('locale switches update the notice and a second preview click restarts its dismissal timer', async t => {
+  const view = browser(t, {
+    html: `
+      <main>
+        <h1 data-i18n="title1">Initial title</h1><p data-i18n="page-only">Local annotation</p>
+        <select id="language" disabled>
+          <option value="en">English</option><option value="ar">العربية</option>
+          <option value="unsupported">Unrecognized choice</option>
+        </select>
+        <img class="language-flag" alt="">
+        <button id="login" disabled>Sign-in preview</button><p id="login-status" role="status" hidden></p>
+      </main>`,
+    stored: { [storageKey]: 'ar-AU' },
+  });
+  const { document } = view;
+  const applied = [];
+  view.window.addEventListener('localechange', event => applied.push(event.detail.locale));
+  await import('./locale.js?locale-presentation=notice');
+
+  const select = document.querySelector('#language');
+  const flag = document.querySelector('.language-flag');
+  const button = document.querySelector('#login');
+  const notice = document.querySelector('#login-status');
+  assertLocale(view, 'en', 'ltr', 'Get the right');
+  assert.equal(select.value, 'en');
+  assert.equal(select.disabled, false);
+  assert.equal(select.getAttribute('aria-label'), 'Language');
+  assert.equal(new URL(flag.src).pathname, '/assets/flag-en.svg');
+  assert.equal(view.data.get(storageKey), 'ar-AU');
+  assert.deepEqual(view.writes, []);
+
+  button.click();
+  assert.equal(notice.hidden, false);
+  assert.equal(notice.textContent, englishNotice);
+  await view.advance(4000);
+  selectLocale(view, select, 'ar');
+  assertLocale(view, 'ar', 'rtl', 'جهّز الأسرار');
+  assert.equal(select.getAttribute('aria-label'), 'اللغة');
+  assert.equal(new URL(flag.src).pathname, '/assets/flag-ar.svg');
+  assert.equal(notice.textContent, arabicNotice);
+
+  button.click();
+  assert.equal(notice.textContent, arabicNotice);
+  assert.equal(view.timers.size, 1);
+  await view.advance(4000);
+  assert.equal(notice.hidden, false);
+  await view.advance(4000);
+  assert.equal(notice.hidden, true);
+  assert.equal(view.timers.size, 0);
+
+  view.setStorageBlocked(true);
+  selectLocale(view, select, 'unsupported');
+  assertLocale(view, 'en', 'ltr', 'Get the right');
+  assert.equal(select.value, 'en');
+  assert.equal(notice.textContent, arabicNotice);
+  assert.equal(notice.hidden, true);
+  assert.equal(view.data.get(storageKey), 'ar');
+
+  view.setStorageBlocked(false);
+  const preview = flag.parentNode;
+  flag.remove();
+  notice.remove();
+  selectLocale(view, select, 'ar');
+  assertLocale(view, 'ar', 'rtl', 'جهّز الأسرار');
+  assert.equal(document.querySelector('.language-flag'), null);
+  assert.equal(document.querySelector('#login-status'), null);
+  preview.append(flag, notice);
+  selectLocale(view, select, 'en');
+  assert.equal(new URL(flag.src).pathname, '/assets/flag-en.svg');
+  assert.equal(select.getAttribute('aria-label'), 'Language');
+  assert.equal(notice.hidden, true);
+  assert.deepEqual(applied, ['en', 'ar', 'en', 'ar', 'en']);
+  assert.deepEqual(view.writes, [[storageKey, 'ar'], [storageKey, 'ar'], [storageKey, 'en']]);
+  assert.deepEqual(view.sources, []);
+});
+
+test('deferred startup applies the latest locale once and a notice-less header needs no timer', async t => {
+  const view = browser(t, {
+    html: '<main><h1 data-i18n="title1">Initial title</h1><button id="login" disabled>Preview</button></main>',
+    stored: { [storageKey]: 'en' },
+  });
+  const { document } = view;
+  const button = document.querySelector('#login');
+  const heading = document.querySelector('h1');
+  const applied = [];
+  view.window.addEventListener('localechange', event => applied.push(event.detail.locale));
+  document.readyState = 'loading';
+  await import('./locale.js?locale-presentation=partial-header');
+
+  assert.equal(button.disabled, true);
+  assert.equal(heading.textContent, 'Initial title');
+  assert.deepEqual(applied, []);
+  view.data.set(storageKey, 'ar');
+  document.readyState = 'interactive';
+  view.event(document, 'DOMContentLoaded');
+  assert.equal(button.disabled, false);
+  assert.equal(heading.textContent, 'جهّز الأسرار');
+  assert.equal(document.documentElement.dir, 'rtl');
+
+  button.click();
+  view.data.set(storageKey, 'en');
+  view.event(document, 'DOMContentLoaded');
+  assert.equal(document.documentElement.lang, 'ar');
+  assert.deepEqual(applied, ['ar']);
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.writes, []);
+  assert.deepEqual(view.sources, []);
+});

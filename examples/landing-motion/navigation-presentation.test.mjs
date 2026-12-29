@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { browser, publicHelpFetcher } from '../../web/coverage-dom-fixture.test.mjs';
+import { documentation } from './explore-manifest.js';
 import { exploreHomeMarkup, groupForDocument } from './explore-navigation.js';
 
 const header = readFileSync(new URL('./site-header.html', import.meta.url), 'utf8');
@@ -66,6 +67,77 @@ test('the Explore reader keeps the latest topic and recovers a missing chapter w
   assert.equal(view.document.querySelector('#document-list [aria-current="page"]').textContent, heading.textContent);
   assert.equal(view.document.querySelector('#mobile-topic-link').href, '/explore#group=how-it-works');
   assert.deepEqual(view.sources, []);
+});
+
+test('a rejected Explore document cannot replace a newer topic or reader status', async t => {
+  const view = browser(t, { html: explore, hash: '' });
+  const unavailable = documentation.documents.find(item => item.id === 'docs-product-guide');
+  const savedModule = unavailable.module;
+  const fallbackModule = './explore-content/docs-architecture.js';
+  unavailable.module = fallbackModule;
+  view.beforeRestore(() => { unavailable.module = savedModule; });
+  await loadPageScript('explore');
+  const shell = view.document.querySelector('#main');
+  const status = view.document.querySelector('#document-status');
+  const content = view.document.querySelector('#document-content');
+  function visit(hash) {
+    view.location.hash = hash;
+    view.event(view.window, 'hashchange');
+  }
+
+  visit('#doc=docs-product-guide');
+  assert.equal(status.textContent, 'Loading documentation…');
+  visit('#group=how-it-works');
+  await import(fallbackModule);
+  await view.drain();
+  assert.equal(shell.dataset.view, 'group');
+  assert.equal(content.querySelector('h1').textContent, 'How it works');
+  assert.equal(status.hidden, true);
+  assert.equal(status.dataset.state, '');
+
+  visit('#doc=docs-product-guide');
+  visit('#doc=docs-architecture');
+  await view.until(() => status.hidden);
+  const heading = content.querySelector('h1');
+  assert.equal(heading.textContent, 'Architecture and trust boundaries');
+  assert.equal(view.document.activeElement, heading);
+  assert.equal(status.dataset.state, '');
+  assert.ok(view.document.querySelector('#contents-list a'));
+
+  visit('#doc=docs-product-guide');
+  await view.until(() => status.dataset.state === 'error');
+  assert.equal(status.hidden, false);
+  assert.match(status.textContent, /Choose another document or return to the topic overview/);
+  assert.equal(view.document.querySelector('#contents-list a'), null);
+});
+
+test('a revision-only Explore snapshot labels an engineering record without a section summary', async t => {
+  const view = browser(t, { html: explore, hash: '#group=reference-and-evidence' });
+  const record = documentation.documents.find(item => item.id === 'docs-verification');
+  const { sourceFreezeManifestSha256, revision } = documentation;
+  const savedParts = record.parts;
+  documentation.sourceFreezeManifestSha256 = undefined;
+  documentation.revision = 'synthetic-archive-revision';
+  record.parts = savedParts.map(({ id, title }) => ({ id, title }));
+  view.beforeRestore(() => {
+    Object.assign(documentation, { sourceFreezeManifestSha256, revision });
+    record.parts = savedParts;
+  });
+  await loadPageScript('explore');
+
+  const content = view.document.querySelector('#document-content');
+  const card = content.querySelector('a[href="#doc=docs-verification&part=part-1"]');
+  assert.equal(card.querySelector('strong').textContent, record.title);
+  assert.equal(card.querySelector('span').textContent, 'Revision-specific engineering record');
+  assert.match(view.document.querySelector('#revision-stamp').textContent, /synthetic-ar/);
+  assert.match(view.document.querySelector('#rail-revision').textContent, /synthetic-ar/);
+
+  // The archived outline may omit headings while the readable module retains them.
+  record.parts = savedParts;
+  view.location.hash = '#doc=docs-verification&part=part-1';
+  view.event(view.window, 'hashchange');
+  await view.until(() => view.document.querySelector('#document-status').hidden);
+  assert.equal(content.querySelector('.record-note a').href, '/explore#doc=docs-sdks&part=part-1');
 });
 
 test('partial header pages leave unavailable controls alone and preserve English fallback', async t => {
