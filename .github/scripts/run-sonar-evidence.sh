@@ -322,7 +322,7 @@ PYTHON_INVENTORY
     (( metric_test_status == 0 )) || fail "sonar-metric-contract-tests-failed:$metric_test_status"
     cp "$evidence/python.coverage" "$state/sonar-python.coverage" || fail "python-helper-coverage-prior-unavailable"
     helper_test_status=0
-    PYTHONPATH="$GITHUB_WORKSPACE/.github/scripts/tests" "$python_tool" -m coverage run --append --rcfile .github/sonar.coveragerc -m unittest -v test_go_mcp_coverage test_retain_audit_evidence test_sdk_python_check test_sdk_python_darwin_source_policy test_sdk_python_lock test_sdk_python_darwin_wheel test_platform_coverage test_build_explore test_sdk_python_check_completion test_sdk_python_lock_completion test_go_mcp_coverage_completion test_retain_audit_evidence_completion test_sdk_python_darwin_source_policy_completion test_source_union_intake test_python_coverage test_sdk_python_check_invariants test_browser_coverage test_source_gate test_native_c_coverage test_native_c_static test_verify_cxx_import test_browser_coverage_intake >>"$evidence/python-coverage.log" 2>&1 || helper_test_status=$?
+    PYTHONPATH="$GITHUB_WORKSPACE/.github/scripts/tests" "$python_tool" -m coverage run --append --rcfile .github/sonar.coveragerc -m unittest -v test_go_mcp_coverage test_retain_audit_evidence test_sdk_conformance_coverage test_sdk_python_check test_sdk_python_darwin_source_policy test_sdk_python_lock test_sdk_python_darwin_wheel test_platform_coverage test_build_explore test_sdk_python_check_completion test_sdk_python_lock_completion test_go_mcp_coverage_completion test_retain_audit_evidence_completion test_sdk_python_darwin_source_policy_completion test_source_union_intake test_python_coverage test_sdk_python_check_invariants test_browser_coverage test_source_gate test_native_c_coverage test_native_c_static test_verify_cxx_import test_browser_coverage_intake >>"$evidence/python-coverage.log" 2>&1 || helper_test_status=$?
     (( helper_test_status == 0 )) || fail "python-helper-tests-failed:$helper_test_status"
     python_coverage_status=0
     "$python_tool" -m coverage xml --rcfile .github/sonar.coveragerc -o "$evidence/python-coverage.xml" >>"$evidence/python-coverage.log" 2>&1 || python_coverage_status=$?
@@ -350,6 +350,7 @@ try:
                 raise ValueError("missing prior arcs")
     helpers = {
         ".github/scripts/go_mcp_coverage.py", ".github/scripts/retain_audit_evidence.py",
+        ".github/scripts/sdk_conformance_coverage.py",
         ".github/scripts/sdk_python_check.py", ".github/scripts/sdk_python_darwin_source_policy.py",
         ".github/scripts/sdk_python_darwin_wheel.py",
         ".github/scripts/sdk_python_lock.py", ".github/scripts/sonar_metric_contract.py",

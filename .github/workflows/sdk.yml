@@ -461,7 +461,21 @@ jobs:
           import json, os
           print(json.dumps([{"subject": os.environ["SUBJECT"], "workload": "demo", "operations": ["list", "status", "read"], "keys": ["DEMO_API_KEY"]}]))
           PY
-          CQ_EXECUTABLE="$binary" CQ_CONFIG="$config" CQ_STATE_DIRECTORY="$state" node sdk/conformance/typescript-mcp.mjs
+          # Capture only this original Node process. Keep its exit and the Go
+          # witness independent of evidence collection and upload failures.
+          js_status=0
+          sdk_node="$(command -v node)"
+          timeout --kill-after=5s 90s python3 -I -S -B .github/scripts/sdk_conformance_coverage.py begin "$sdk_node" || js_status=$?
+          (
+            if (( js_status == 0 )); then
+              export NODE_V8_COVERAGE="$RUNNER_TEMP/cq-sdk-js/raw"
+            fi
+            CQ_EXECUTABLE="$binary" CQ_CONFIG="$config" CQ_STATE_DIRECTORY="$state" "$sdk_node" sdk/conformance/typescript-mcp.mjs
+          )
+          if (( js_status == 0 )); then
+            timeout --kill-after=5s 90s python3 -I -S -B .github/scripts/sdk_conformance_coverage.py retain "$sdk_node" 0 || js_status=$?
+          fi
+          printf 'js_status=%s\n' "$js_status" >> "$GITHUB_OUTPUT" || echo '::warning::SDK measurement status unavailable.'
           evidence=$(mktemp -d "$RUNNER_TEMP/cq-go-mcp-evidence.XXXXXX")
           mkdir -m 0700 "$evidence/input"
           go_binary=$(realpath -e "$(command -v go)")
@@ -504,6 +518,27 @@ jobs:
           set -euo pipefail
           cd sdk/typescript
           npm audit --audit-level=low
+      # Independent observation only. An absent receipt is inadmissible. A
+      # failed upload must stay visible without changing the original SDK result.
+      - name: Retain the independent SDK conformance observation
+        id: sdk_v8_receipt
+        continue-on-error: true
+        if: ${{ always() && steps.official_mcp_conformance.outputs.js_status == '0' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-typescript-mcp-v8-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cq-sdk-js/retained/receipt.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Report unavailable SDK measurement
+        if: >-
+          ${{ always() && (steps.official_mcp_conformance.outcome == 'success' ||
+          steps.official_mcp_conformance.outcome == 'failure') && steps.sdk_v8_receipt.outcome != 'success' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo '::warning::SDK conformance coverage is unavailable. No SDK observation can be admitted.'
+          echo '**Missing SDK JavaScript evidence.** The conformance result alone does not establish coverage.' >> "$GITHUB_STEP_SUMMARY"
 
   python:
     name: Python SDK (Python ${{ matrix.python }}, ${{ matrix.os }})
