@@ -258,6 +258,21 @@ test('the Explore reader recovers a stale chapter and follows a present fragment
   assert.equal(view.document.activeElement, heading);
   assert.equal(status.dataset.state, '');
   assert.equal(provenance(), source);
+
+  // A local chapter must not retain a previous snapshot's source attribution.
+  delete documentation.repository;
+  visitExplore(view, '#doc=docs-verification');
+  await view.until(() => status.hidden);
+  assert.equal(content.querySelector('h1').textContent, 'Testing and verification');
+  assert.equal(content.querySelector('.document-provenance a'), null);
+  assert.equal(content.querySelector('.document-provenance').textContent, 'Repository source unavailable for this snapshot.');
+  assert.ok(content.querySelector('.part-navigation a'));
+
+  documentation.repository = '/example/owned-preview/';
+  visitExplore(view, '#doc=docs-architecture');
+  await view.until(() => status.hidden);
+  assert.equal(provenance(), source);
+  assert.equal(content.querySelectorAll('.document-provenance').length, 1);
   assert.deepEqual(view.sources, []);
 });
 
