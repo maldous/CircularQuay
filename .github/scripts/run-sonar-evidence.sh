@@ -112,7 +112,7 @@ trap 'exit 143' TERM
 result=0
 fail() { printf '%s\n' "$1" >>"$evidence/failures.txt"; printf 'sonar-gate-failure:%s\n' "$1" >&2; result=1; }
 fatal() { printf '%s\n' "$1" >>"$evidence/failures.txt"; printf 'sonar-gate-fatal:%s\n' "$1" >&2; exit 2; }
-for command in docker curl jq sha256sum unzip timeout go python node npm java keytool; do
+for command in docker curl jq sha256sum unzip timeout go python node npm java keytool gcc gcov make clang; do
   command -v "$command" >>"$evidence/tools.txt" 2>&1 || fatal "missing-tool:$command"
 done
 docker compose version >>"$evidence/tools.txt" 2>&1 || fatal "missing-compose-plugin"
@@ -144,6 +144,31 @@ awk '/MemAvailable:|MemTotal:/{print}' /proc/meminfo >"$evidence/memory.txt" 2>&
 if test -r /sys/fs/cgroup/memory.max; then cat /sys/fs/cgroup/memory.max >>"$evidence/memory.txt"; fi
 if test -r /sys/fs/cgroup/memory/memory.limit_in_bytes; then cat /sys/fs/cgroup/memory/memory.limit_in_bytes >>"$evidence/memory.txt"; fi
 
+# Run before the job creates any service state. Use only the checked-out
+# helper and synthetic fixtures. Keep object files outside uploaded evidence.
+cxx_measurement=()
+env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -I -S -B .github/scripts/native_c_static.py \
+  "$evidence/native-c-static" "$GITHUB_SHA" || fail "native-c-static-incomplete"
+if env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -I -S -B .github/scripts/native_c_coverage.py \
+  --source "$GITHUB_WORKSPACE" --revision "$GITHUB_SHA" --produce "$root/native-c-capture" \
+  --xml "$evidence/native-c-coverage.xml" --receipt "$evidence/native-c-coverage.json"; then
+  cxx_measurement+=("-Dsonar.coverageReportPaths=$evidence/native-c-coverage.xml")
+  for phase in layout reports; do
+    mkdir -m 700 "$evidence/native-c-$phase" || fatal "native-c-report-directory"
+    for unit in helper identity main quota; do
+      target="$evidence/native-c-$phase/$unit-coverage.gcov.json.gz"
+      expected="$(jq -er --arg k "$phase" --arg unit "$unit" \
+        '.capture[if $k == "layout" then "layout_reports" else "measured_reports" end][$unit]' \
+        "$evidence/native-c-coverage.json")" || fatal "native-c-report-digest"
+      cp --no-dereference "$root/native-c-capture/$phase/${target##*/}" "$target" || fatal "native-c-report-copy"
+      [[ -f "$target" && ! -L "$target" && "$expected" =~ ^[a-f0-9]{64}$ ]] || fatal "native-c-report-shape"
+      [[ "$(sha256sum <"$target")" == "$expected  -" ]] || fatal "native-c-report-mismatch"
+    done
+  done
+else
+  fail "native-c-coverage-incomplete"
+fi
+
 # The port is allocated only for this runner-local, loopback service.
 sonar_port="$(python3 - <<'PY'
 import socket
@@ -158,17 +183,23 @@ go build -p 1 -trimpath -o "$root/cq-audit" ./cmd/cq-audit >>"$evidence/bootstra
 "$root/cq-audit" sonar-init --directory "$state" >>"$evidence/bootstrap.log" 2>&1 || fatal "sonar-init-failed"
 # Build public pinned source in this job; never export a Foo-built JAR.
 bash tools/build-sonar-python.sh "$root/analyzer-build" "$evidence" "$CQ_ANALYZER_PYTHON" || fatal "analyzer-source-build-failed"
-# JSON is YAML-compatible. Replace only the exact bundled Python JAR,
-# using the pre-start read-only mount from the retained runtime proof.
-python - "$root/analyzer-build/analyzer.jar" "$state/analyzer-override.json" <<'PYTHON'
-import json, sys
-source, output = sys.argv[1:]
-with open(output, 'w', encoding='utf-8') as stream:
-    json.dump({'services': {'sonarqube': {'volumes': [{
-        'type': 'bind', 'source': source,
-        'target': '/opt/sonarqube/lib/extensions/sonar-python-plugin-5.32.0.37250.jar',
-        'read_only': True}]}}}, stream)
-PYTHON
+# A fresh server uses the pinned Python overlay and the independently
+# verified CXX extension. No JAR is included in the uploaded evidence.
+# shellcheck source=.github/scripts/acquire-sonar-cxx.sh
+source .github/scripts/acquire-sonar-cxx.sh
+bash --noprofile --norc .github/scripts/tests/test_acquire-sonar-cxx.sh || fatal "cxx-acquisition-contract"
+cxx_acquire "$state/sonar-cxx" "$cxx_bytes" "$cxx_sha256" || fatal "cxx-acquisition-failed"
+cxx_path="$state/sonar-cxx/$cxx_jar"
+cxx_target="/opt/sonarqube/extensions/plugins/$cxx_jar"
+# The server runs as another UID. Its read-only bind exposes this public
+# file alone. The parent directory remains private and is never mounted.
+chmod 0444 "$cxx_path" || fatal "cxx-bind-permissions"
+cxx_verify "$cxx_path" "$cxx_bytes" "$cxx_sha256" || fatal "cxx-bind-digest"
+jq -n --arg python "$root/analyzer-build/analyzer.jar" --arg cxx "$cxx_path" --arg target "$cxx_target" '
+  {services: {sonarqube: {volumes: [
+    {type:"bind", source:$python, target:"/opt/sonarqube/lib/extensions/sonar-python-plugin-5.32.0.37250.jar", read_only:true},
+    {type:"bind", source:$cxx, target:$target, read_only:true}
+  ]}}}' >"$state/analyzer-override.json" || fatal "analyzer-overlay-invalid"
 sha256sum "$state/analyzer-override.json" >"$evidence/analyzer-overlay.sha256"
 compose_start_attempted=1
 timeout 240s "${compose[@]}" up -d >>"$evidence/compose-up.log" 2>&1 || fatal "compose-up-failed"
@@ -190,6 +221,8 @@ analyzer_sha="$(awk 'NR == 1 {print $1}' "$evidence/analyzer-jar.sha256")"
 timeout 20s "${compose[@]}" exec -T sonarqube sha256sum /opt/sonarqube/lib/extensions/sonar-python-plugin-5.32.0.37250.jar >"$evidence/server-python-analyzer.sha256" 2>&1 || fatal "server-analyzer-digest-unavailable"
 server_analyzer_sha="$(awk 'NR == 1 {print $1}' "$evidence/server-python-analyzer.sha256")"
 test "$server_analyzer_sha" = "$analyzer_sha" || fatal "server-analyzer-digest-mismatch"
+timeout 20s "${compose[@]}" exec -T sonarqube sha256sum "$cxx_target" >"$evidence/server-cxx-analyzer.sha256" 2>&1 || fatal "server-cxx-digest-unavailable"
+test "$(awk 'NR == 1 {print $1}' "$evidence/server-cxx-analyzer.sha256")" = "$cxx_sha256" || fatal "server-cxx-digest-mismatch"
 timeout 20s "${compose[@]}" exec -T sonarqube cat /proc/1/limits >"$evidence/sonarqube-process-limits.txt" 2>&1 || fatal "sonarqube-process-limits-unavailable"
 read -r sonar_nofile_soft sonar_nofile_hard < <(awk '$1 == "Max" && $2 == "open" && $3 == "files" { print $(NF-2), $(NF-1); exit }' "$evidence/sonarqube-process-limits.txt")
 test -n "${sonar_nofile_soft:-}" && test -n "${sonar_nofile_hard:-}" || fatal "sonarqube-nofile-limits-missing"
@@ -289,7 +322,7 @@ PYTHON_INVENTORY
     (( metric_test_status == 0 )) || fail "sonar-metric-contract-tests-failed:$metric_test_status"
     cp "$evidence/python.coverage" "$state/sonar-python.coverage" || fail "python-helper-coverage-prior-unavailable"
     helper_test_status=0
-    PYTHONPATH="$GITHUB_WORKSPACE/.github/scripts/tests" "$python_tool" -m coverage run --append --rcfile .github/sonar.coveragerc -m unittest -v test_go_mcp_coverage test_retain_audit_evidence test_sdk_python_check test_sdk_python_darwin_source_policy test_sdk_python_lock test_sdk_python_darwin_wheel test_platform_coverage test_build_explore test_sdk_python_check_completion test_sdk_python_lock_completion test_go_mcp_coverage_completion test_retain_audit_evidence_completion test_sdk_python_darwin_source_policy_completion test_source_union_intake test_python_coverage test_sdk_python_check_invariants test_browser_coverage test_source_gate test_browser_coverage_intake >>"$evidence/python-coverage.log" 2>&1 || helper_test_status=$?
+    PYTHONPATH="$GITHUB_WORKSPACE/.github/scripts/tests" "$python_tool" -m coverage run --append --rcfile .github/sonar.coveragerc -m unittest -v test_go_mcp_coverage test_retain_audit_evidence test_sdk_python_check test_sdk_python_darwin_source_policy test_sdk_python_lock test_sdk_python_darwin_wheel test_platform_coverage test_build_explore test_sdk_python_check_completion test_sdk_python_lock_completion test_go_mcp_coverage_completion test_retain_audit_evidence_completion test_sdk_python_darwin_source_policy_completion test_source_union_intake test_python_coverage test_sdk_python_check_invariants test_browser_coverage test_source_gate test_native_c_coverage test_native_c_static test_verify_cxx_import test_browser_coverage_intake >>"$evidence/python-coverage.log" 2>&1 || helper_test_status=$?
     (( helper_test_status == 0 )) || fail "python-helper-tests-failed:$helper_test_status"
     python_coverage_status=0
     "$python_tool" -m coverage xml --rcfile .github/sonar.coveragerc -o "$evidence/python-coverage.xml" >>"$evidence/python-coverage.log" 2>&1 || python_coverage_status=$?
@@ -324,7 +357,8 @@ try:
         ".github/scripts/platform_coverage.py", ".github/scripts/source_union_intake.py",
         ".github/scripts/python_coverage.py", ".github/scripts/browser_coverage.py",
         ".github/scripts/source_gate.py", ".github/scripts/browser_coverage_intake.py",
-        "examples/landing-motion/build-explore.py",
+        ".github/scripts/native_c_coverage.py", ".github/scripts/native_c_static.py",
+        ".github/scripts/verify_cxx_import.py", "examples/landing-motion/build-explore.py",
     }
     for helper in helpers:
         if helper not in after.measured_files() or not after.lines(helper):
@@ -461,6 +495,12 @@ if test "$baseline_begin_status" = 0; then
   baseline_retain_status=0
   python -I -S -B .github/scripts/browser_coverage.py retain --source "$GITHUB_WORKSPACE" --expected-commit "$GITHUB_SHA" --output "$baseline" --node "$browser_node" --platform linux --suite full-browser --test-exit "$browser_coverage_status" >>"$state/browser-baseline.log" 2>&1 || baseline_retain_status=$?
   cp "$baseline/lcov.info" "$evidence/browser/lcov.info" || fail "browser-original-copy-failed"
+  # Only the producer's bounded, sanitized observations are portable.
+  # Keep the local baseline replayable alongside the three native profiles.
+  if (( baseline_retain_status == 0 )); then
+    cp "$baseline/counters.json" "$evidence/browser/baseline-counters.json" || fail "browser-counters-retention-failed"
+    cp "$baseline/metadata.json" "$evidence/browser/baseline-metadata.json" || fail "browser-metadata-retention-failed"
+  fi
 fi
 cp "$evidence/browser/lcov.info" "$evidence/browser/lcov-linux-original.info" || fail "browser-raw-report-retention-failed"
 (( baseline_begin_status == 0 && baseline_retain_status == 0 )) || fail "browser-local-baseline-unavailable-or-refused"
@@ -692,6 +732,20 @@ produce_ancestor_baseline() {
   baseline_stage=established
   return 0
 }
+# Pin the actual C17 preprocessor inputs, including the compiler's system
+# include directory. They apply to this revision only, never the ancestor.
+cxx_gcc=/usr/bin/gcc
+cxx_version="$("$cxx_gcc" -dumpfullversion)" || fatal "cxx-compiler-version"
+cxx_includes="$("$cxx_gcc" -print-file-name=include)" || fatal "cxx-compiler-headers"
+test "$("$cxx_gcc" -dumpmachine)" = x86_64-linux-gnu || fatal "cxx-compiler-target"
+[[ "$cxx_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$cxx_includes" =~ ^/usr/lib/gcc/x86_64-linux-gnu/[0-9]+/include$ ]] || fatal "cxx-compiler-identity"
+test -d "$cxx_includes" || fatal "cxx-include-directory-missing"
+cxx_defines="$(env -i PATH=/usr/bin:/bin LC_ALL=C "$cxx_gcc" -std=c17 -dM -E -x c /dev/null |
+  awk '$2 ~ /^(__linux__|__x86_64__|__LP64__|__GNUC__|__GNUC_MINOR__|__STDC_VERSION__)$/ {print $2, $3; n++} END {if(n != 6) exit 1}')" || fatal "cxx-preprocessor-identity"
+cxx_dirs="tools/quota-helper,$cxx_includes,/usr/local/include,/usr/include/x86_64-linux-gnu,/usr/include"
+jq -n --arg compiler "$cxx_version" --arg includes "$cxx_dirs" --arg defines "$cxx_defines" \
+  '{compiler:$compiler, includeDirectories:($includes|split(",")), defines:($defines|split("\n"))}' >"$evidence/cxx-preprocessor.json" || fatal "cxx-preprocessor-receipt"
+
 current_checkout_is_clean() {
   local selected_commit checkout_status
   selected_commit="$(git rev-parse HEAD)" && test "$selected_commit" = "$GITHUB_SHA" \
@@ -722,6 +776,8 @@ if test -r "$state/scanner.token" && test -x "$scanner"; then
     -Dsonar.host.url="http://127.0.0.1:${sonar_port}" \
     -Dsonar.projectKey=cq \
     -Dsonar.scm.revision="$GITHUB_SHA" \
+    -Dsonar.cxx.file.suffixes=.c,.h -Dsonar.cxx.squid.disabled=false -Dsonar.cxx.errorRecoveryEnabled=false \
+    -Dsonar.cxx.includeDirectories="$cxx_dirs" -Dsonar.cxx.defines="$cxx_defines" "${cxx_measurement[@]}" \
     -Dsonar.go.coverage.reportPaths="$evidence/coverage.out" \
     -Dsonar.python.coverage.reportPaths="$evidence/python-coverage.xml" \
     -Dsonar.javascript.lcov.reportPaths="$evidence/typescript/lcov.info,$evidence/browser/lcov.info" \
@@ -737,12 +793,13 @@ fi
 printf 'scanner_exit=%s\n' "$scanner_status" >"$evidence/scanner-status.txt"
 # Check the exact analyzer bytes actually downloaded by this scanner.
 # A matching version label alone is not an artifact identity binding.
-python - "$root/scanner-cache" "$analyzer_sha" "$evidence/scanner-python-analyzer.json" <<'PYTHON' || fail "scanner-analyzer-digest-contract"
+python - "$root/scanner-cache" "$analyzer_sha" "$cxx_sha256" "$evidence" <<'PYTHON' || fail "scanner-analyzer-digest-contract"
 import hashlib, json, pathlib, sys, zipfile
-root, expected, output = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+root, output = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[4])
+expected = {"python": sys.argv[2], "cxx": sys.argv[3]}
 if not root.is_dir() or root.is_symlink():
     raise SystemExit("scanner cache unavailable")
-found = []
+found = {key: [] for key in expected}
 entries = 0
 for path in root.rglob('*'):
     entries += 1
@@ -760,15 +817,16 @@ for path in root.rglob('*'):
         if info.file_size > 65536:
             raise SystemExit("scanner manifest exceeds contract")
         manifest = archive.read(info).decode('utf-8').replace('\r\n ', '').splitlines()
-    if 'Plugin-Key: python' not in manifest:
-        continue
-    with path.open('rb') as stream:
-        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    found.append({'path': str(path.relative_to(root)), 'sha256': digest})
-if len(found) != 1 or found[0]['sha256'] != expected:
-    raise SystemExit("cached Python analyzer absent, ambiguous or mismatched")
-with open(output, 'w', encoding='utf-8') as stream:
-    json.dump({'expected_sha256': expected, 'scanner_cached_python_analyzers': found}, stream)
+    for key in expected:
+        if f'Plugin-Key: {key}' in manifest:
+            with path.open('rb') as stream:
+                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            found[key].append({'path': str(path.relative_to(root)), 'sha256': digest})
+for key, rows in found.items():
+    if len(rows) != 1 or rows[0]['sha256'] != expected[key]:
+        raise SystemExit(f"cached {key} analyzer absent, ambiguous or mismatched")
+    with (output / f'scanner-{key}-analyzer.json').open('x', encoding='utf-8') as stream:
+        json.dump({'expected_sha256': expected[key], f'scanner_cached_{key}_analyzers': rows}, stream)
 PYTHON
 scanner_warnings="$(grep -Eic '(^|[^[:alpha:]])WARN([^[:alpha:]]|$)' "$evidence/scanner.log" 2>/dev/null || true)"
 printf 'scanner_warning_lines=%s\n' "$scanner_warnings" >"$evidence/scanner-warnings.txt"
@@ -811,6 +869,9 @@ if test -r "$state/scanner.token" && test -s "$evidence/report-task.raw.txt"; th
   jq -e --arg sha "$GITHUB_SHA" '.task.status == "SUCCESS" and (.task.analysisId | type == "string") and (.task.componentKey == "cq")' "$evidence/ce-task.json" >/dev/null 2>&1 || readback_fail "ce-task-contract"
   request installed-plugins '/api/plugins/installed'
   jq -e '[.plugins[] | select(.key == "python")] | length == 1 and .[0].version == "5.33-SNAPSHOT"' "$evidence/installed-plugins.json" >/dev/null 2>&1 || readback_fail "loaded-python-analyzer-contract"
+  jq -e '[.plugins[] | select(.key == "cxx")] | length == 1 and .[0].version == "2.3.1.1656"' "$evidence/installed-plugins.json" >/dev/null || readback_fail "loaded-cxx-analyzer-contract"
+  grep -Fq 'Sensor CXX [cxx] (done)' "$evidence/scanner.log" || readback_fail "cxx-sensor-incomplete"
+  grep -Fq 'Quality profile for cxx:' "$evidence/scanner.log" || readback_fail "cxx-quality-profile-unavailable"
   request current-analysis '/api/project_analyses/search?project=cq&ps=100'
   jq -e --arg sha "$GITHUB_SHA" --arg analysis "$analysis_id" '.analyses[0].revision == $sha and .analyses[0].key == $analysis' "$evidence/current-analysis.json" >/dev/null 2>&1 || readback_fail "current-analysis-revision-or-id"
   if test -s "$evidence/baseline-analysis.json" && test -s "$evidence/baseline-period.json"; then
@@ -955,6 +1016,14 @@ if test -r "$state/scanner.token" && test -s "$evidence/report-task.raw.txt"; th
     status="$(curl --connect-timeout 5 --max-time 30 --max-filesize 1048576 --silent --show-error --output "$state/coverage-${name}.json" --write-out '%{http_code}' --config "$state/curl.config" "http://127.0.0.1:${sonar_port}${route}" 2>>"$evidence/readback.log")" || curl_exit=$?
     test "$curl_exit" = 0 && test "$status" = 200 || { readback_fail "coverage-readback-http-invalid"; return 1; }
   }
+  # Keep the primary FIL readback and all its guards. Separately require
+  # C fixture inventory (UTS), headers and measured production units.
+  for (( cxx_page=1; cxx_page<=8; cxx_page++ )); do
+    cxx_page_file="$state/cxx-files-$cxx_page.json"
+    coverage_request "cxx-$cxx_page" "/api/measures/component_tree?component=cq&metricKeys=ncloc&qualifiers=FIL,UTS&strategy=leaves&s=path&ps=500&p=$cxx_page" || break
+    mv "$state/coverage-cxx-$cxx_page.json" "$cxx_page_file" || { readback_fail "cxx-page-not-retained"; break; }
+    if jq -e '.paging.total <= (.paging.pageIndex * .paging.pageSize)' "$cxx_page_file" >/dev/null; then break; fi
+  done
   coverage_capture_ok=1
   coverage_pages=0
   coverage_request project "/api/measures/component?component=cq&metricKeys=${coverage_keys}" || coverage_capture_ok=0
@@ -1111,7 +1180,10 @@ try:
     if denominator <= 0 or abs(Decimal(project_values["coverage"]) - Decimal(100) * numerator / denominator) > Decimal("0.05"):
         raise ValueError("weighted coverage identity")
     report_hashes = {}
-    for name in ["coverage.out", "python-coverage.xml", "browser/lcov.info", "typescript/lcov.info"]:
+    report_names = ["coverage.out", "python-coverage.xml", "browser/lcov.info", "typescript/lcov.info"]
+    if (evidence / "native-c-coverage.xml").is_file():
+        report_names.append("native-c-coverage.xml")
+    for name in report_names:
         path = evidence / name
         if path.stat().st_size > 16 << 20:
             raise ValueError("report bound")
@@ -1133,6 +1205,8 @@ COVERAGE_BREAKDOWN
 else
   readback_fail "readback-prerequisite-missing"
 fi
+python -I -S -B .github/scripts/verify_cxx_import.py --revision "$GITHUB_SHA" --evidence "$evidence" --pages "$state" \
+  >"$evidence/cxx-verification.json" || readback_fail "cxx-import-or-inventory-mismatch"
 (( readback_ok == 1 )) || fail "readback-request-or-fence-failed"
 jq -e '.projectStatus.status == "OK"' "$evidence/quality-gate.json" >/dev/null 2>&1 || fail "quality-gate-not-ok"
 # Retain a bounded, safe call receipt, not raw stderr or API fields.

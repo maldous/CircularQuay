@@ -18,6 +18,7 @@ import sys
 import tempfile
 import types
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -68,6 +69,48 @@ def baseline():
 def period():
     return {"projectKey": "cq", "branchKey": "main", "type": "SPECIFIC_ANALYSIS", "value": ANALYSIS,
             "inherited": False, "updatedAt": 1794952803000}
+
+
+class AnalyzerCacheContract(unittest.TestCase):
+    """Exercise the shipped cache check using only inert ZIP manifests."""
+
+    @staticmethod
+    def fixture(cache, key, suffix=""):
+        jar = cache / f"{key}{suffix}.jar"
+        with zipfile.ZipFile(jar, "w") as output:
+            output.writestr("META-INF/MANIFEST.MF", f"Plugin-Key: {key}\r\n")
+        return hashlib.sha256(jar.read_bytes()).hexdigest()
+
+    def test_analyzer_set_requires_exact_python_and_cxx_bytes(self):
+        runner = SCRIPT.with_name("run-sonar-evidence.sh").read_text()
+        check = runner.split('|| fail "scanner-analyzer-digest-contract"\n', 1)[1].split("\nPYTHON\n", 1)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp) / "cache"
+            cache.mkdir()
+            python = self.fixture(cache, "python")
+            for case in ("absent", "changed", "matching", "ambiguous"):
+                with self.subTest(case=case):
+                    target = Path(temp) / case
+                    target.mkdir()
+                    if case == "changed":
+                        cxx = self.fixture(cache, "cxx")
+                    if case == "ambiguous":
+                        self.fixture(cache, "cxx", "-copy")
+                    expected = cxx if case in ("matching", "ambiguous") else "0" * 64
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-S", "-B", "-", str(cache), python, expected, str(target)],
+                        input=check, text=True, capture_output=True, timeout=10, check=False,
+                    )
+                    if case == "matching":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        for key, digest in (("python", python), ("cxx", cxx)):
+                            receipt = json.loads((target / f"scanner-{key}-analyzer.json").read_bytes())
+                            self.assertEqual(receipt["expected_sha256"], digest)
+                            self.assertEqual(receipt[f"scanner_cached_{key}_analyzers"],
+                                             [{"path": f"{key}.jar", "sha256": digest}])
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("cached cxx analyzer absent, ambiguous or mismatched", result.stderr)
 
 
 class SonarBaselineContracts(unittest.TestCase):
