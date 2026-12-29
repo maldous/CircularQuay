@@ -330,3 +330,124 @@ test('mobile section picker, missing-field search and enum entry chooser preserv
   assert.deepEqual(x.state.policy, policy, 'proposal does not activate saved policy');
   assert.equal(x.saves(), 0);
 });
+
+test('a late schema success renders only the current view on the same editor route', async t => {
+  const x = browser(t, { hash: '#/configuration' });
+  const root = x.document.querySelector('#app');
+  const { configuration } = await import(`./local/configuration.js?duplicate-mount=${++sequence}`);
+  let release;
+  const response = new Promise(resolve => { release = resolve; });
+  const requests = [];
+  globalThis.fetch = path => {
+    requests.push(path);
+    return response;
+  };
+  const hooks = {
+    changed: () => assert.fail('loading must not modify a proposal'),
+    save: () => assert.fail('loading must not save a proposal'),
+  };
+  const earlier = { policy: { sources: { previous: { description: 'Earlier draft' } } } };
+  const current = { policy: { sources: { selected: { description: 'Current draft' } } } };
+  const staleMount = configuration(root, earlier, hooks);
+  const staleLoading = root.querySelector('[data-cfg-loading]');
+  const activeMount = configuration(root, current, hooks);
+  const activeLoading = root.querySelector('[data-cfg-loading]');
+  assert.notEqual(activeLoading, staleLoading);
+  assert.equal(staleLoading.isConnected, false);
+
+  release({ ok: true, json: async () => ({ properties: { sources: { type: 'object' } } }) });
+  await Promise.all([staleMount, activeMount]);
+
+  assert.deepEqual(requests, ['/local/policy-schema.json']);
+  assert.equal(root.querySelector('[data-cfg-loading]'), null);
+  assert.equal(root.querySelector('input[data-pointer="/sources/selected/description"]').value, 'Current draft');
+  assert.equal(root.querySelector('[data-pointer="/sources/previous/description"]'), null);
+  assert.equal(root.querySelector('.cfg-header p').textContent.includes('Saved / unchanged'), true);
+});
+
+test('a failed current example request leaves the editor available with only local generic feedback', async t => {
+  const policy = { sources: { selected: { description: 'Keep this proposal' } } };
+  const x = await editor(t, policy, { properties: { sources: { type: 'object' } } });
+  const requests = [];
+  globalThis.fetch = async path => {
+    requests.push(path);
+    return { ok: false, text: () => assert.fail('an unsuccessful response must not be read') };
+  };
+
+  await x.action('load-linux');
+
+  assert.deepEqual(requests, ['/local/linux-example.json']);
+  assert.match(x.root.querySelector('.cfg-message').textContent, /local configuration action could not complete/);
+  assert.doesNotMatch(x.root.textContent, /bundled example is unavailable/i);
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+});
+
+test('search keeps matching controls, restores the caret, and never materializes document fields', async t => {
+  const policy = { sources: { selected: { accent: 'amber', caption: 'Another value' } } };
+  const x = await editor(t, policy, { properties: { sources: { type: 'object' } } });
+  const search = value => {
+    const previous = x.root.querySelector('#cfg-search');
+    previous.value = value;
+    previous.oninput({ target: previous });
+    const mounted = x.root.querySelector('#cfg-search');
+    assert.equal(x.document.activeElement, mounted);
+    assert.equal(mounted.selectionStart, value.length);
+    assert.equal(mounted.selectionEnd, value.length);
+  };
+
+  search('ACCENT');
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/selected/accent"]').value, 'amber');
+  assert.equal(x.root.querySelector('[data-pointer="/sources/selected/caption"]'), null);
+  search('');
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/selected/caption"]').value, 'Another value');
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+});
+
+test('schema-only defaults appear after an explicit selection, with format hints and siblings preserved', async t => {
+  const policy = { sources: { selected: { description: 'Untouched', timestamp: '2026-12-30T00:00:00Z' } } };
+  const schema = { properties: { sources: { type: 'object', additionalProperties: { type: 'object', properties: {
+    description: { type: 'string' }, timestamp: { type: 'string', format: 'date-time' },
+    category: { enum: ['small', 'large'] }, labels: { type: 'array', items: { type: 'string' } },
+  } } } } };
+  const x = await editor(t, policy, schema);
+  const marker = x.root.querySelector('[data-pointer="/sources/selected/timestamp"]').closest('.cfg-field');
+  assert.match(marker.querySelector('.cfg-path').textContent, /date-time/);
+  assert.deepEqual(x.proposal(), policy);
+  x.input('[data-add-select="/sources/selected"]', '');
+  assert.deepEqual(x.changed, []);
+  x.input('[data-add-select="/sources/selected"]', 'category');
+  assert.equal(x.root.querySelector('select[data-pointer="/sources/selected/category"]').value, 'small');
+  x.input('[data-add-select="/sources/selected"]', 'labels');
+  const group = x.root.querySelector('[data-path="/sources/selected/labels"]');
+  assert.match(group.querySelector('summary').textContent, /0 items/);
+  assert.match(group.textContent, /Empty collection preserved/);
+  assert.deepEqual(x.proposal(), { sources: { selected: { ...policy.sources.selected, category: 'small', labels: [] } } });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('a named synthetic entry retains its schema pattern and escaped editor pointer', async t => {
+  const policy = { sources: { display: { labels: { existing: 'unchanged' } } } };
+  const pattern = '^[a-z/~-]+$';
+  const schema = { properties: { sources: { additionalProperties: { properties: {
+    labels: { type: 'object', propertyNames: { pattern }, additionalProperties: { type: 'string' } },
+  } } } } };
+  const x = await editor(t, policy, schema);
+  await x.action('map-add', { pointer: '/sources/display/labels' });
+  const form = x.root.querySelector('#cfg-dialog-form');
+  const input = form.querySelector('input[name="key"]');
+  assert.equal(input.getAttribute('pattern'), pattern);
+  input.value = 'label/~';
+  await form.onsubmit({ target: form, preventDefault() {} });
+  const selector = 'input[data-pointer="/sources/display/labels/label~1~0"]';
+  assert.equal(x.root.querySelector(selector).value, '');
+  x.input(selector, 'new display label');
+  assert.deepEqual(x.proposal().sources.display.labels, { existing: 'unchanged', 'label/~': 'new display label' });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});

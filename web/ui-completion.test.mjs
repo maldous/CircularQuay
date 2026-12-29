@@ -92,6 +92,31 @@ test('table state, filtering, search, inspection and local export preserve compl
   assert.deepEqual(x.observed.state.collections.environments.rows, before);
 });
 
+test('the audit preview filters restored records by outcome and its skip link retains the route', t => {
+  const storageKey = 'cq.preview.v1.remote';
+  const collections = structuredClone(remoteModel.collections);
+  const original = collections.audit.rows[0];
+  collections.audit.rows = [original, { ...original, id: 'owned-denial', name: 'Owned refusal', outcome: 'denied' }];
+  const saved = JSON.stringify({ collections });
+  const x = fixture(t, 'remote', { hash: '#/operator/audit', stored: { [storageKey]: saved } });
+  assert.equal(x.node('#table-content tbody').children.length, 2);
+
+  x.change('#filter', 'denied');
+  assert.equal(x.node('#table-content tbody').children.length, 1);
+  assert.match(x.node('#table-content tbody').textContent, /Owned refusal/);
+  x.change('#search', 'unrelated', 'input');
+  assert.match(x.node('#table-content').textContent, /No matching records/);
+  x.action('clear');
+  assert.equal(x.node('#table-content tbody').children.length, 2);
+
+  const skip = x.event(x.node('a.skip'), 'click', { bubbles: true });
+  assert.equal(skip.defaultPrevented, true);
+  assert.equal(x.document.activeElement, x.node('#main'));
+  assert.equal(x.location.hash, '#/operator/audit');
+  assert.equal(x.data.get(storageKey), saved);
+  assert.deepEqual(x.writes, []);
+});
+
 test('create/edit duplicate refusal/delete confirmation change only browser collection and safe audit metadata', async t => {
   const x = fixture(t); x.route('environments'); const collection = x.observed.state.collections.environments; const count = collection.rows.length;
   x.action('create'); x.node('#record-form [name=name]').value = collection.rows[0].name; x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /already exists/); assert.equal(collection.rows.length, count);
@@ -333,6 +358,44 @@ test('remote landing and synthetic variable validation preserve the declared pre
   x.action('close-dialog');
   x.action('edit', '[data-id="var-1"]'); put('name', 'RENAMED'); x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /organization value is locked/);
   x.action('close-dialog'); x.action('create'); put('name', 'OWNED'); put('origin', 'Organization locked'); x.submit('#record-form'); await x.drain(); assert.match(x.node('#form-error').textContent, /cannot create an organization lock/);
+});
+
+test('synthetic binding selection refuses an unknown source and accepts the declared source ID', async t => {
+  const x = fixture(t, 'remote', { configure(model) {
+    model.navigation.Account.push('variables');
+    model.collections.variables = structuredClone(localModel.collections.variables);
+    model.collections.environments = structuredClone(localModel.collections.environments);
+    model.collections.sources = structuredClone(localModel.collections.sources);
+  } });
+  const { variables, sources, environments } = x.model.collections;
+  const initialRows = structuredClone(variables.rows);
+  const knownSource = sources.rows.at(-1).name;
+  x.route('account/variables');
+  x.action('create');
+  const field = name => x.node(`#record-form [name="${name}"]`);
+  for (const [name, value] of Object.entries({
+    name: 'OWNED_SOURCE_BINDING', kind: 'Source binding', value: 'fixture-field', source: 'missing-source',
+    environment: environments.rows[0].name, origin: 'Environment',
+  })) field(name).value = value;
+
+  x.submit('#record-form');
+  await x.drain();
+  assert.equal(x.node('#form-error').textContent, 'Select an existing local source ID.');
+  assert.equal(x.node('#editor').open, true);
+  assert.equal(field('value').value, 'fixture-field');
+  assert.deepEqual(x.writes, []);
+
+  field('source').value = knownSource;
+  x.submit('#record-form');
+  await x.drain();
+  assert.equal(x.node('#editor').open, false);
+  const saved = x.saved();
+  const binding = saved.collections.variables.rows.at(-1);
+  assert.equal(binding.name, 'OWNED_SOURCE_BINDING');
+  assert.equal(binding.source, knownSource);
+  assert.deepEqual(saved.collections.variables.rows.slice(0, -1), initialRows);
+  assert.deepEqual(saved.collections.sources.rows, sources.rows);
+  assert.equal(saved.generation, 'none');
 });
 
 test('profile enrollment creates both synthetic associations and confirmation reports a guided failure', async t => {

@@ -1,23 +1,66 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createContext, Script } from 'node:vm';
 import { browser } from './coverage-dom-fixture.test.mjs';
 import { createPresentationPreferences, browserPresentation, resolvePresentation, validatePresentation } from './presentation-preferences.js';
 
 let sequence = 0;
 const load = name => import(new URL(`${name}?owned-fixture=${++sequence}`, import.meta.url));
 
-test('the actual bootstrap URL, not anonymous evaluated code, preserves every closed preference/fallback path', async t => {
+test('classic pre-CSS startup respects the stored record boundary and recovers when browser inputs return', async t => {
   const x = browser(t);
-  for (const language of [undefined, 'en', 'ar', 'system', 'bad']) for (const theme of [undefined, 'light', 'dark', 'system', 'bad']) {
-    x.data.delete('cq.presentation.v1');
-    if (language !== undefined || theme !== undefined) x.data.set('cq.presentation.v1', JSON.stringify({ version: 1, ...(language !== undefined ? { language } : {}), ...(theme !== undefined ? { theme } : {}) }));
-    await load('presentation-bootstrap.js');
-    const valid = ['en', 'ar', 'system', undefined].includes(language) && ['light', 'dark', 'system', undefined].includes(theme);
-    assert.equal(x.document.documentElement.lang, valid && language === 'ar' ? 'ar' : 'en');
-    assert.equal(x.document.documentElement.dataset.theme, valid && theme !== undefined ? theme : 'system');
+  const key = 'cq.presentation.v1';
+  const root = x.document.documentElement;
+  const url = new URL('./presentation-bootstrap.js', import.meta.url);
+  const startup = new Script(await readFile(url, 'utf8'), { filename: url.href });
+  const context = createContext({
+    document: x.document,
+    navigator: x.window.navigator,
+    localStorage: x.window.localStorage,
+  });
+  const expectStartup = (language, theme) => {
+    startup.runInContext(context);
+    assert.deepEqual([root.lang, root.dir, root.dataset.theme], [language, language === 'ar' ? 'rtl' : 'ltr', theme]);
+  };
+
+  for (const language of [undefined, 'en', 'ar', 'system', 'bad']) {
+    for (const theme of [undefined, 'light', 'dark', 'system', 'bad']) {
+      x.data.delete(key);
+      if (language !== undefined || theme !== undefined) {
+        x.data.set(key, JSON.stringify({
+          version: 1,
+          ...(language !== undefined ? { language } : {}),
+          ...(theme !== undefined ? { theme } : {}),
+        }));
+      }
+      const valid = language !== 'bad' && theme !== 'bad';
+      expectStartup(valid && language === 'ar' ? 'ar' : 'en', valid ? theme ?? 'system' : 'system');
+    }
   }
-  for (const raw of ['{bad', 'null', '[]', '{"version":2}', '{"version":1,"unexpected":true}', ' '.repeat(257)]) { x.data.set('cq.presentation.v1', raw); await load('presentation-bootstrap.js'); assert.equal(x.document.documentElement.dataset.theme, 'system'); }
-  x.setStorageBlocked(true); await load('presentation-bootstrap.js'); assert.equal(x.document.documentElement.lang, 'en'); assert.equal(x.writes.length, 0);
+  for (const raw of ['{bad', 'null', '[]', '{"version":2}', '{"version":1,"unexpected":true}']) {
+    x.data.set(key, raw);
+    expectStartup('en', 'system');
+  }
+
+  const explicit = JSON.stringify({ version: 1, language: 'ar', theme: 'dark' }).padEnd(256);
+  x.data.set(key, explicit + ' ');
+  expectStartup('en', 'system');
+  x.data.set(key, explicit);
+  expectStartup('ar', 'dark');
+  x.setStorageBlocked(true);
+  expectStartup('en', 'system');
+  x.setStorageBlocked(false);
+  expectStartup('ar', 'dark');
+
+  const automatic = JSON.stringify({ version: 1, language: 'system', theme: 'dark' });
+  x.data.set(key, automatic);
+  delete x.window.navigator.languages;
+  expectStartup('en', 'dark');
+  x.window.navigator.languages = ['fr-FR', 'ar-EG'];
+  expectStartup('ar', 'dark');
+  assert.equal(x.data.get(key), automatic);
+  assert.deepEqual(x.writes, []);
 });
 
 test('presentation bootstrap honors language priority, explicit choice, and the browser-list bound', async t => {
@@ -193,6 +236,28 @@ test('blocked browser storage access and absent optional media API still apply t
   const x = browser(t); Object.defineProperty(x.window, 'localStorage', { configurable: true, get() { throw Error('synthetic blocked access'); } }); delete x.window.matchMedia;
   const module = await load('presentation.js'); module.installPresentation(); assert.equal(module.presentationPreferences().snapshot().persistence, 'memory'); assert.equal(module.applyPresentation().language, 'en');
   assert.equal(x.sources.length, 0); assert.equal(x.document.querySelector('.presentation-panel').lang, 'en');
+});
+
+test('an unavailable media preference still honors saved dark mode until the user returns to Automatic', async t => {
+  const key = 'cq.presentation.v1';
+  const x = browser(t, { stored: { [key]: '{"version":1,"theme":"dark"}' } });
+  delete x.window.matchMedia;
+  const { installPresentation } = await load('presentation.js');
+  const controller = installPresentation();
+  const root = x.document.documentElement;
+  const summary = x.document.querySelector('[data-summary-theme]');
+  assert.equal(summary.textContent, 'Dark');
+  assert.equal(root.dataset.theme, 'dark');
+  assert.deepEqual(x.writes, []);
+
+  const theme = x.document.querySelector('#presentation-theme');
+  theme.value = '';
+  x.event(theme, 'change', { bubbles: true });
+  assert.equal(summary.textContent, 'Light');
+  assert.equal(root.dataset.theme, 'system');
+  assert.equal(controller.snapshot().themeSource, 'browser');
+  assert.deepEqual(x.writes, [[key, '{"version":1}']]);
+  assert.deepEqual(x.sources, []);
 });
 
 test('actual presentation entry installs the independent preference boundary without app or help startup', async t => {

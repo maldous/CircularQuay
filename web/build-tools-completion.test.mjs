@@ -6,7 +6,7 @@ import { brotliDecompressSync } from 'node:zlib';
 import path from 'node:path';
 import os from 'node:os';
 import { buildHelp, isHelpBuildEntry } from './tools/build-help.mjs';
-import { checkFrontend, isCheckEntry, runFrontendCheck } from './check.mjs';
+import { checkFrontend, isCheckEntry, reportFrontendCheck, runFrontendCheck, syntaxCheckFailure } from './check.mjs';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 async function owned(t) { const root = await mkdtemp(path.join(os.tmpdir(), 'cq-help-build-')); t.after(() => rm(root, { recursive: true, force: true })); return root; }
 async function helpFixture(t) {
@@ -80,6 +80,32 @@ test('CLI syntax-result adapter preserves real owned invalid-source stderr and e
   errors.length = 0; exits.length = 0;
   assert.equal(await runFrontendCheck(root, io), 0);
   assert.deepEqual(errors, []); assert.deepEqual(exits, []);
+  assert.deepEqual(lines, ['All frontend JavaScript syntax checks passed. No bundler or install required.']);
+});
+
+test('synthetic syntax results preserve signal and missing-stderr refusals', async () => {
+  const spawnError = new Error('owned syntax process error');
+  assert.throws(() => syntaxCheckFailure({ error: spawnError }), error => error === spawnError);
+  assert.deepEqual(syntaxCheckFailure({ status: null, signal: 'SIGTERM', stderr: null }), { status: 1, stderr: '' });
+  assert.deepEqual(syntaxCheckFailure({ status: 3, stderr: 'owned diagnostic\n' }), { status: 3, stderr: 'owned diagnostic\n' });
+  assert.equal(syntaxCheckFailure({ status: 0, stderr: '' }), null);
+  assert.equal(await isCheckEntry(''), false);
+  await assert.rejects(isCheckEntry({}), { code: 'ERR_INVALID_ARG_TYPE' });
+});
+
+test('synthetic syntax reporting writes the original diagnostic and exit through default handlers', () => {
+  const stderr = [];
+  const output = { stderr: { write: text => stderr.push(text) }, exitCode: 0 };
+  const lines = [];
+  const io = { line: text => lines.push(text) };
+  assert.equal(reportFrontendCheck({ status: 3, stderr: 'owned diagnostic\n' }, io, output), 3);
+  assert.deepEqual(stderr, ['owned diagnostic\n']);
+  assert.equal(output.exitCode, 3);
+  assert.deepEqual(lines, []);
+
+  assert.equal(reportFrontendCheck({ status: 0, stderr: '' }, io, output), 0);
+  assert.equal(output.exitCode, 3);
+  assert.deepEqual(stderr, ['owned diagnostic\n']);
   assert.deepEqual(lines, ['All frontend JavaScript syntax checks passed. No bundler or install required.']);
 });
 

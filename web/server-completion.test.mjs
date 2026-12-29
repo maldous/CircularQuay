@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Writable } from 'node:stream';
 import { mkdtemp, writeFile, mkdir, rm, symlink } from 'node:fs/promises';
-import { brotliDecompressSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
-import { createPreview, requestURL, reloadablePath } from './server.mjs';
+import { helpAssetPaths } from './help/assets.js';
+import { createAssetEncoder, createPreview, requestURL, reloadablePath } from './server.mjs';
 class Response extends Writable { constructor() { super(); this.chunks = []; } _write(bytes, _encoding, callback) { this.chunks.push(Buffer.from(bytes)); callback(); } writeHead(status, headers) { this.status = status; this.headers = headers; } get body() { return Buffer.concat(this.chunks); } }
 async function owned(t) { const root = await mkdtemp(path.join(os.tmpdir(), 'cq-preview-owned-')); t.after(() => rm(root, { recursive: true, force: true })); await mkdir(path.join(root, 'local')); return root; }
 async function request(server, url = '/', method = 'GET', headers = {}) { const req = Object.assign(new EventEmitter(), { url, method, headers }); const res = new Response(); await server.listeners('request')[0](req, res); return { req, res }; }
@@ -105,7 +106,6 @@ test('identity and read-count component contracts reject malformed typed values 
 
 test('concurrent owned encodes and nonbeneficial Brotli retain correct original representation', async t => {
   const { createHash } = await import('node:crypto');
-  const { brotliCompressSync, constants } = await import('node:zlib');
   const root = await owned(t);
   const compressible = Buffer.from('export const synthetic = "' + 'owned'.repeat(4096) + '";');
   await writeFile(path.join(root, 'ui.js'), compressible);
@@ -128,6 +128,63 @@ test('concurrent owned encodes and nonbeneficial Brotli retain correct original 
   assert.equal(res.headers['Content-Encoding'], undefined);
   assert.equal(res.headers.Vary, 'Accept-Encoding');
   assert.deepEqual(res.body, incompressible);
+});
+
+test('owned compression queue shares pending work and permits retry after rejection', async () => {
+  const pending = [];
+  const encode = createAssetEncoder((bytes, options) => new Promise((resolve, reject) => {
+    pending.push({ bytes, options, resolve, reject });
+  }));
+  const inputs = ['a', 'b', 'c', 'd', 'e'].map(letter => Buffer.from(letter.repeat(2048)));
+  const original = inputs.slice(0, 4).map(encode);
+  const rejectedDuplicate = encode(Buffer.from(inputs[0]));
+  const successfulDuplicate = encode(Buffer.from(inputs[1]));
+  assert.equal(await encode(inputs[4]), null);
+  assert.equal(pending.length, 4);
+
+  pending[0].reject(new Error('owned compression refused'));
+  for (const item of pending.slice(1)) item.resolve(brotliCompressSync(item.bytes, item.options));
+  assert.deepEqual(await Promise.all([original[0], rejectedDuplicate]), [null, null]);
+  const successful = await Promise.all(original.slice(1));
+  assert.deepEqual(await successfulDuplicate, successful[0]);
+  assert.equal(pending.length, 4);
+  for (const [index, encoded] of successful.entries()) {
+    assert.deepEqual(brotliDecompressSync(encoded), inputs[index + 1]);
+  }
+
+  const retry = encode(inputs[0]);
+  assert.equal(pending.length, 5);
+  const item = pending[4];
+  item.resolve(brotliCompressSync(item.bytes, item.options));
+  const encoded = await retry;
+  assert.deepEqual(brotliDecompressSync(encoded), inputs[0]);
+  assert.deepEqual(await encode(inputs[0]), encoded);
+  assert.equal(pending.length, 5);
+});
+
+test('owned precompressed help has the expected bytes and headers without a listener', async t => {
+  const root = await owned(t);
+  const asset = helpAssetPaths.find(name => name.startsWith('help/generated/article-'));
+  assert.ok(asset);
+  const file = path.join(root, asset);
+  const plain = Buffer.from(JSON.stringify({ title: 'Owned synthetic help' }));
+  const compressed = brotliCompressSync(plain);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, plain);
+  await writeFile(file + '.br', compressed);
+  const server = createPreview('local', root);
+  t.after(() => server.close());
+
+  for (const encoding of ['br;q=1.', 'br;q=1.0.0', 'br']) {
+    const { res } = await request(server, '/' + asset, 'GET', { 'accept-encoding': encoding });
+    const brotli = encoding === 'br';
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['Content-Type'], 'application/json');
+    assert.equal(res.headers['Cache-Control'], 'public, max-age=31536000, immutable');
+    assert.equal(res.headers.Vary, 'Accept-Encoding');
+    assert.equal(res.headers['Content-Encoding'], brotli ? 'br' : undefined);
+    assert.deepEqual(res.body, brotli ? compressed : plain);
+  }
 });
 
 test('bounded encoded cache evicts old owned representations without changing response bytes', async t => {

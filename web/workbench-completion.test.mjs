@@ -65,6 +65,79 @@ test('the workbench status filter composes with search and preserves the display
   assert.deepEqual(x.saves, []);
 });
 
+test('changing preview time and adapter scenario saves only those settings while a row is unsaved', t => {
+  const x = fixture(t);
+  const initial = copy(x.state);
+  const draft = x.select('input[name="name"]');
+  x.input('name', 'UNSAVED_NAME');
+  const draftChanges = [...x.changes];
+
+  const time = x.select('#wb-evaluation');
+  time.value = '2026-01-01T11:30';
+  x.event(time, 'change', { bubbles: true });
+  const afterTime = { ...initial, workbench: { ...initial.workbench, evaluation: time.value } };
+
+  const scenario = x.select('#wb-fault');
+  scenario.value = 'audit unavailable';
+  x.event(scenario, 'change', { bubbles: true });
+  const afterScenario = { ...afterTime, workbench: { ...afterTime.workbench, fault: scenario.value } };
+
+  assert.deepEqual(x.saves, [afterTime, afterScenario]);
+  assert.deepEqual(x.state, afterScenario);
+  assert.equal(x.select('input[name="name"]'), draft);
+  assert.equal(draft.value, 'UNSAVED_NAME');
+  assert.deepEqual(x.changes, draftChanges);
+  assert.deepEqual(x.sources, []);
+  assert.deepEqual(x.writes, []);
+});
+
+test('the skip link focuses the variable table and a group filter preserves declarations', t => {
+  const x = fixture(t, [
+    row({ name: 'PERSONAL_FIXTURE' }),
+    row({ id: 'engineering', name: 'ENGINEERING_FIXTURE', group: 'Engineering' }),
+  ]);
+  const saved = copy(x.state.workbench.rows);
+  const skip = x.event(x.select('a.skip'), 'click', { bubbles: true });
+  assert.equal(skip.defaultPrevented, true);
+  assert.equal(x.document.activeElement, x.select('#wb-grid'));
+  assert.equal(x.location.hash, '#/workbench');
+
+  const group = x.select('#wb-group');
+  group.value = 'Engineering';
+  x.event(group, 'change');
+  const visible = x.select('#wb-grid tbody');
+  assert.equal(visible.children.length, 1);
+  assert.match(visible.textContent, /ENGINEERING_FIXTURE/);
+  assert.doesNotMatch(visible.textContent, /PERSONAL_FIXTURE/);
+  x.action('select', '[data-id="engineering"]');
+  x.input('required', false, 'change');
+  assert.equal(x.select('input[name="required"]').checked, false);
+  assert.deepEqual(x.state.workbench.rows, saved);
+  x.action('discard');
+  assert.equal(x.select('input[name="required"]').checked, true);
+  assert.deepEqual(x.saves, []);
+});
+
+test('the inheritance inspector distinguishes unresolved and locked values without revealing either', t => {
+  const x = fixture(t, [
+    row({ name: 'UNRESOLVED_FIXTURE', origin: 'Conflicting group defaults', resolution: 'none' }),
+    row({ id: 'locked', name: 'LOCKED_FIXTURE', origin: 'Organization locked', inherited: 'SYNTHETIC_PARENT_VALUE' }),
+  ]);
+  const before = copy(x.state.workbench.rows);
+  x.action('tab', '[data-tab="inherit"]');
+  assert.equal(x.select('.wb-effective code').textContent, 'CONFLICT — no effective value');
+  assert.ok(x.select('select[name="resolution"]'));
+
+  x.action('select', '[data-id="locked"]');
+  x.action('tab', '[data-tab="inherit"]');
+  const inspector = x.select('.wb-inspector');
+  assert.match(inspector.textContent, /Locked · demo-r1/);
+  assert.equal(inspector.querySelector('fieldset').disabled, true);
+  assert.equal(inspector.querySelector('.wb-effective code').textContent, '••••••••');
+  assert.doesNotMatch(inspector.textContent, /SYNTHETIC_PARENT_VALUE/);
+  assert.deepEqual(x.state.workbench.rows, before);
+});
+
 test('every reachable validation denial preserves the prior complete generation and native policy', t => {
   const cases = [
     [{ name: 'bad-name' }, /invalid variable name/], [{ name: '' }, /invalid variable name/],

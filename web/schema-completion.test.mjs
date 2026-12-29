@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { parseDocument, dereference, shape, documentsEqual, validate, referenceErrors, prepareGuidedPolicyChange, schemaInventory, publicHelpPointer } from './local/schema-tools.js';
+import { parseDocument, dereference, shape, documentsEqual, validate, referenceErrors, prepareGuidedPolicyChange, reindexArrayInputs, schemaInventory, publicHelpPointer } from './local/schema-tools.js';
 
 const clone = value => JSON.parse(JSON.stringify(value));
 test('JSON parser refuses every malformed structural/primitive boundary without coercion or key loss', () => {
@@ -63,4 +63,53 @@ test('native reference checks keep own-entry semantics and composition only defe
   assert.throws(() => prepareGuidedPolicyChange({ workloads: { taken: {} } }, 'workloads', { name: 'taken', mode: 'online' }, null, true), /already exists/);
   assert.throws(() => prepareGuidedPolicyChange({ sources: { taken: {} } }, 'sources', { name: 'taken', type: 'json' }, null, true), /already exists/);
   assert.throws(() => prepareGuidedPolicyChange({}, 'workloads', { name: 'new', mode: 'online' }, null, false), /Guided change/);
+});
+
+test('decoded object keys remain distinct literals and duplicate spellings reject the entire JSON input', () => {
+  const document = parseDocument(String.raw`{"item\/one": [0, {"text": "\u2603"}], "__proto__": {"label": "draft"}}`);
+  assert.deepEqual(Object.keys(document), ['item/one', '__proto__']);
+  assert.deepEqual(document['item/one'], [0, { text: '☃' }]);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(document, '__proto__').value, { label: 'draft' });
+  assert.equal(Object.getPrototypeOf(document), Object.prototype);
+  assert.throws(() => parseDocument(String.raw`{"item/one": 1, "item\/one": 2}`), /Duplicate object key item\/one/);
+  assert.throws(() => parseDocument('["first" "second"]'), /Expected comma or end of array/);
+});
+
+test('saved invalid array inputs remap canonical indices without touching sibling or non-index keys', () => {
+  const parent = '/draft/layout~1rows';
+  const inputs = new Map([
+    [`${parent}/0/width`, '-'], [`${parent}/1/width`, '2e'], [`${parent}/2/height`, '1.'],
+    [`${parent}/01/width`, 'unchanged non-index'], [`${parent}/label`, 'unchanged property'],
+    [`${parent}-other/0/width`, 'separate collection'],
+  ]);
+  const visited = [];
+  reindexArrayInputs(inputs, parent, index => {
+    visited.push(index);
+    return index === 1 ? null : index > 1 ? index - 1 : index;
+  });
+
+  assert.deepEqual(visited, [0, 1, 2]);
+  assert.deepEqual([...inputs], [
+    [`${parent}/0/width`, '-'], [`${parent}/1/height`, '1.'],
+    [`${parent}/01/width`, 'unchanged non-index'], [`${parent}/label`, 'unchanged property'],
+    [`${parent}-other/0/width`, 'separate collection'],
+  ]);
+});
+
+test('schema presentation retains base controls when a branch is encountered again', () => {
+  const schema = { allOf: [] };
+  schema.allOf.push(schema, {
+    properties: { fixed: { const: 'preview' }, label: {}, width: { type: 'number' } },
+    required: ['fixed'],
+  });
+  const presentation = shape(schema, schema);
+  assert.deepEqual(presentation.properties, { fixed: { const: 'preview' }, label: {}, width: { type: 'number' } });
+  assert.deepEqual(presentation.required, ['fixed']);
+  assert.equal(schema.properties, undefined);
+  assert.deepEqual(schemaInventory(schema).map(({ path, control }) => [path, control]), [
+    ['/', 'group + optional field/map controls'],
+    ['/fixed', 'select'],
+    ['/label', 'explicit type selector + typed value control'],
+    ['/width', 'numeric input'],
+  ]);
 });

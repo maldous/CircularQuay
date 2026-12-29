@@ -321,6 +321,16 @@ test('unterminated code fences retain escaped plain text and keyboard access', a
     '<p>Example</p><pre tabindex="0"><code>&lt;script&gt; &amp; &quot;data&quot;</code></pre>');
 });
 
+test('closing a Help code fence restores normal prose and the next code block remains inert', async t => {
+  browser(t);
+  const { helpMarkdown } = await load('help.js');
+  const source = ['```text', '**<first>**', '```', '', '**Between examples**', '',
+    '```text', '<second>&', '```', '', 'After the examples.'].join('\n');
+  assert.equal(helpMarkdown(source),
+    '<pre tabindex="0"><code>**&lt;first&gt;**</code></pre><p><strong>Between examples</strong></p>' +
+    '<pre tabindex="0"><code>&lt;second&gt;&amp;</code></pre><p>After the examples.</p>');
+});
+
 test('remaining closed help contract discriminants reject malformed bounded records rather than accept inferred metadata', async () => {
   const manifest = JSON.parse(await readFile(new URL('./help/generated/manifest.json', import.meta.url)));
   const read = async descriptor => JSON.parse(await readFile(new URL('.' + descriptor.path, import.meta.url)));

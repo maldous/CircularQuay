@@ -152,6 +152,26 @@ test('shared rotation bags expose every identity and source before reuse while k
   assert.ok(selections.every(selection => selection.identity.id !== selection['identity-2'].id && selection.local.id !== selection.remote.id));
 });
 
+test('rotation keeps only complete display members and marks an unusable pool as illustrative', () => {
+  const first = { id: 'first', name: 'First identity', asset: 'first.svg' };
+  const second = { id: 'second', name: 'Second identity', asset: 'second.svg' };
+  const invalid = [
+    null,
+    { name: 'Missing id', asset: 'missing-id.svg' },
+    { id: 'missing-name', asset: 'missing-name.svg' },
+    { id: 'missing-asset', name: 'Missing asset' },
+  ];
+  const mixed = [...invalid, first, second];
+  const next = createVariantRotation({
+    variantPools: { identity: mixed, 'identity-2': mixed, local: invalid },
+    random: () => 0,
+  });
+  for (const selection of [next(), next()]) {
+    assert.deepEqual(new Set([selection.identity, selection['identity-2']]), new Set([first, second]));
+    assert.deepEqual(selection.local, { id: 'illustrative-example', name: 'illustrative example', asset: '' });
+  }
+});
+
 test('catalog variant intent and action override the generic persona language', () => {
   const item = (id, node, extra = {}) => ({ id, name: id, asset: `${id}.svg`, role: node, ...extra });
   const pools = {

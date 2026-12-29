@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { readHelpJson, validateHelpArticle, validateHelpCatalog, validateHelpManifest } from './help-contract.js';
 import { helpRelease } from './help-release.js';
 
 const directory = new URL('.', import.meta.url);
@@ -28,4 +29,20 @@ test('vendored help release retains all manifest-addressed static assets', async
     const article = await checkedJson(document.article);
     assert.equal(article.id, document.id);
   }
+});
+
+test('the landing Help API validates the pinned distribution and refuses a mismatched article selection', async () => {
+  const read = async descriptor => {
+    const bytes = await readFile(localPath(descriptor));
+    const response = new Response(bytes, { headers: { 'Content-Type': 'application/json' } });
+    return readHelpJson(response, descriptor);
+  };
+  const manifest = validateHelpManifest(await read(helpRelease.manifest));
+  const catalog = validateHelpCatalog(await read(manifest.catalog), manifest.contentVersion);
+  const policy = catalog.documents.find(document => document.id === 'policy');
+  assert.ok(policy, 'the pinned catalog includes the policy guide');
+  const article = await read(policy.article);
+  assert.equal(validateHelpArticle(article, manifest.contentVersion, policy.id).title, policy.title);
+  assert.throws(() => validateHelpArticle(article, manifest.contentVersion, 'start'),
+    /Help content is unavailable or incompatible/);
 });

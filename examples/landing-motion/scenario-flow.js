@@ -141,11 +141,11 @@ function pickVariant(list, previousAsset, random, unavailable = new Set()) {
   const rotated = candidates.filter(item => item.asset !== previousAsset);
   return Object.freeze(choose(rotated.length ? rotated : candidates, random));
 }
-function longestVariant(list, unavailable = new Set(), measure = item => item.name.length) {
+function longestVariant(list, unavailable, measure) {
   const available = (Array.isArray(list) ? list : []).filter(item => item?.name && item?.asset && !unavailable.has(item.asset));
   return Object.freeze([...available].sort((left, right) => measure(right) - measure(left))[0] || { name: 'illustrative example', asset: '' });
 }
-function reservationVariant(list, unavailable = new Set(), measure = item => item.name?.length || item.text?.length || 0) {
+function reservationVariant(list, unavailable, measure) {
   const candidates = (Array.isArray(list) ? list : []).filter(item => item?.name && item?.asset && !unavailable.has(item.asset));
   const nameVariant = longestVariant(candidates, new Set(), measure);
   const intent = candidates.map(item => item.intent).filter(Boolean).sort((left, right) => measure({ text: right }) - measure({ text: left }))[0];

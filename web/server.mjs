@@ -147,20 +147,17 @@ export function requestURL(value) {
   } catch { return null; }
 }
 
-export function createPreview(plane, sourceRoot = root) {
-  if (!planes.has(plane)) throw new TypeError('preview plane');
-  const directory = resolve(sourceRoot);
-  // Cache only encoded public bytes, after each request's trusted file read.
-  // Share concurrent encodes; bound retained memory and compression work.
+// Each preview owns its encoded-byte cache and shares concurrent encodes.
+export function createAssetEncoder(compress = compressBrotli) {
   const encodings = new Map();
   const pendingEncodings = new Map();
   let encodedBytes = 0;
-  async function encodedAsset(bytes) {
+  return async function encodedAsset(bytes) {
     const key = createHash('sha256').update(bytes).digest('hex');
     if (encodings.has(key)) return encodings.get(key);
     if (pendingEncodings.has(key)) return pendingEncodings.get(key);
     if (pendingEncodings.size >= 4) return null;
-    const pending = compressBrotli(bytes, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } }).then(encoded => {
+    const pending = compress(bytes, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } }).then(encoded => {
       if (encoded.length >= bytes.length) return null;
       while (encodings.size && (encodings.size >= 32 || encodedBytes + encoded.length > 2 * 1024 * 1024)) {
         const first = encodings.keys().next().value;
@@ -172,7 +169,14 @@ export function createPreview(plane, sourceRoot = root) {
     }).catch(() => null).finally(() => pendingEncodings.delete(key));
     pendingEncodings.set(key, pending);
     return pending;
-  }
+  };
+}
+
+export function createPreview(plane, sourceRoot = root) {
+  if (!planes.has(plane)) throw new TypeError('preview plane');
+  const directory = resolve(sourceRoot);
+  // Cache only encoded public bytes, after each request's trusted file read.
+  const encodedAsset = createAssetEncoder();
   return http.createServer(async (request, response) => {
     const headers = {
       'Cache-Control': 'no-store',
