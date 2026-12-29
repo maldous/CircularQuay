@@ -56,7 +56,7 @@ func providerVendorTestCommand() bool {
 	if len(os.Args) > 3 && os.Args[3] == "failure" {
 		os.Exit(84)
 	}
-	fmt.Print(`{"projectId":"synthetic-project","value":"synthetic-bws-value","revisionDate":"synthetic-revision"}`)
+	fmt.Print(`{"id":"test-id","projectId":"synthetic-project","value":"synthetic-bws-value","revisionDate":"synthetic-revision"}`)
 	os.Exit(0)
 	return true
 }

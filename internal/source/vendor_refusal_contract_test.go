@@ -32,6 +32,7 @@ func vendorContractResponse(t *testing.T, provider, value string) []byte {
 		return []byte(value)
 	}
 	encoded, err := json.Marshal(map[string]string{
+		"id":           "synthetic-id",
 		"projectId":    "synthetic-project",
 		"value":        value,
 		"revisionDate": "synthetic-revision",
@@ -92,10 +93,10 @@ func TestVendorRefusalContractProjectBindingPrecedesValueSelection(t *testing.T)
 func TestVendorRefusalContractRequiredValueDistinguishesEmptyFromAbsent(t *testing.T) {
 	source := model.Source{Type: "bitwarden", Project: "synthetic-project", AuditVerified: true}
 	for _, body := range []string{
-		`{"projectId":"synthetic-project","revisionDate":"synthetic-revision"}`,
-		`{"projectId":"synthetic-project","value":null,"revisionDate":"synthetic-revision"}`,
+		`{"id":"synthetic-id","projectId":"synthetic-project","revisionDate":"synthetic-revision"}`,
+		`{"id":"synthetic-id","projectId":"synthetic-project","value":null,"revisionDate":"synthetic-revision"}`,
 	} {
-		value, err := parseVendorOutput(source, model.Binding{}, []byte(body))
+		value, err := parseVendorOutput(source, model.Binding{Resource: "synthetic-id"}, []byte(body))
 		requireVendorContractFault(t, err, fault.Missing, "vendor_value")
 		if value != (model.Value{}) {
 			t.Fatal("missing required value released metadata from an incomplete envelope")
@@ -103,7 +104,7 @@ func TestVendorRefusalContractRequiredValueDistinguishesEmptyFromAbsent(t *testi
 	}
 	// A present empty string is a value, not a missing pointer. The revision is
 	// only the source's returned metadata, not proof of an honored version pin.
-	value, err := parseVendorOutput(source, model.Binding{}, vendorContractResponse(t, "bitwarden", ""))
+	value, err := parseVendorOutput(source, model.Binding{Resource: "synthetic-id"}, vendorContractResponse(t, "bitwarden", ""))
 	if err != nil || value != (model.Value{Version: "synthetic-revision", AuditVerified: true}) {
 		t.Fatal("present empty vendor value lost its distinct success contract")
 	}
@@ -137,7 +138,7 @@ func TestVendorRefusalContractSelectedFieldWithholdsDataButRetainsHints(t *testi
 func assertVendorSelectedFieldRefusal(t *testing.T, provider, body string, kind fault.Kind, operation string) {
 	t.Helper()
 	source := model.Source{Type: provider, Project: "synthetic-project", AuditVerified: true}
-	value, err := parseVendorOutput(source, model.Binding{Field: "requested"}, vendorContractResponse(t, provider, body))
+	value, err := parseVendorOutput(source, model.Binding{Resource: "synthetic-id", Field: "requested"}, vendorContractResponse(t, provider, body))
 	requireVendorContractFault(t, err, kind, operation)
 	version := ""
 	if provider == "bitwarden" {

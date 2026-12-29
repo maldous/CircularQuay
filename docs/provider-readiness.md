@@ -136,6 +136,22 @@ remain unimplemented or unqualified. A planned emulator, an SDK fixture and
 a live provider are different inputs. This source-only map adds no execution
 receipt.
 
+## Bitwarden response identity
+
+The [Bitwarden CLI reference](https://bitwarden.com/help/secrets-manager-cli/#secret-get)
+shows a single JSON object with both `id` and `projectId`. The
+[parser](../internal/source/vendor.go) requires both decoded strings to match
+the requested resource and configured project exactly before selecting a value.
+A missing ID or a different spelling, including a normalized UUID that differs
+from the configured text, fails closed. Verify the selected CLI version and
+identifier spelling before relying on compatibility.
+
+The envelope must be valid UTF-8. Repeated top-level keys and case aliases of
+`id`, `projectId`, `value` or `revisionDate` are refused. Other unique metadata
+is allowed. An empty string is a present value. Revision metadata remains
+observational. 1Password retains its raw-output handling. Executable identity
+has a separate validation boundary.
+
 ## Remaining readiness and lifecycle evidence
 
 For an actual selected integration, record the immutable executable/artifact,

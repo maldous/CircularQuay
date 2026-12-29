@@ -3,12 +3,12 @@ package source
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/maldous/CircularQuay/internal/fault"
 	"github.com/maldous/CircularQuay/internal/model"
@@ -119,22 +119,52 @@ func parseVendorOutput(s model.Source, b model.Binding, output []byte) (model.Va
 		data, err := selectValue(string(output), b.Field)
 		return model.Value{Data: data, AuditVerified: s.AuditVerified}, err
 	}
-	var result struct {
-		ProjectID    string  `json:"projectId"`
-		Value        *string `json:"value"`
-		RevisionDate string  `json:"revisionDate"`
-	}
-	if json.Unmarshal(output, &result) != nil {
-		return model.Value{}, fault.New(fault.Trust, "vendor_response")
-	}
-	if result.ProjectID != s.Project {
+	return parseBitwardenOutput(s, b, output)
+}
+
+func parseBitwardenOutput(s model.Source, b model.Binding, output []byte) (model.Value, error) {
+	// Keep the existing project denial for a null envelope.
+	if bytes.Equal(bytes.Trim(output, " \t\r\n"), []byte("null")) {
 		return model.Value{}, fault.New(fault.Denied, "vendor_project")
 	}
-	if result.Value == nil {
+	fields, err := literalObject(output)
+	if err != nil || !utf8.Valid(output) || !validBitwardenFields(fields) {
+		return model.Value{}, fault.New(fault.Trust, "vendor_response")
+	}
+	if s.Project == "" || fields["projectId"] != s.Project {
+		return model.Value{}, fault.New(fault.Denied, "vendor_project")
+	}
+	if b.Resource == "" || fields["id"] != b.Resource {
+		return model.Value{}, fault.New(fault.Denied, "vendor_resource")
+	}
+	value, ok := fields["value"].(string)
+	if !ok {
 		return model.Value{}, fault.New(fault.Missing, "vendor_value")
 	}
-	data, err := selectValue(*result.Value, b.Field)
-	return model.Value{Data: data, Version: result.RevisionDate, AuditVerified: s.AuditVerified}, err
+	revision, _ := fields["revisionDate"].(string)
+	data, err := selectValue(value, b.Field)
+	return model.Value{Data: data, Version: revision, AuditVerified: s.AuditVerified}, err
+}
+
+// literalObject rejects repeated decoded keys. Reject case aliases of consumed
+// fields as well, while permitting additional vendor metadata.
+func validBitwardenFields(fields map[string]any) bool {
+	for name, value := range fields {
+		if !validBitwardenField(name, value) {
+			return false
+		}
+	}
+	return true
+}
+
+func validBitwardenField(name string, value any) bool {
+	for _, key := range []string{"id", "projectId", "value", "revisionDate"} {
+		if strings.EqualFold(name, key) {
+			_, isString := value.(string)
+			return name == key && (value == nil || isString)
+		}
+	}
+	return true
 }
 
 func vendorCommand(s model.Source, b model.Binding) ([]string, string, error) {
