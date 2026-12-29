@@ -239,6 +239,13 @@ jobs:
           if test "$cq_retain_exit" -ne 0; then exit "$cq_retain_exit"; fi
           go test -race -count=1 -p 1 ./...
           go vet -p 1 ./...
+      - name: Test the Linux quota helper and protocol
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cq_quota_build=$(mktemp -d "$RUNNER_TEMP/cq-quota-helper.XXXXXX")
+          make -C tools/quota-helper OUT="$cq_quota_build" test
       - name: Bounded parser and policy fuzzing
         shell: bash
         run: |
