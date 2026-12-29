@@ -121,6 +121,13 @@ function refreshGeometry() {
   geometryDirty = false;
 }
 
+export function createStoryReferenceMatcher(references) {
+  const tokens = references.map(reference => reference.split(/\s+/).map(normaliseStoryWord))
+    .sort((left, right) => right.length - left.length);
+  return (words, index) => tokens.find(reference => reference.every((part, offset) =>
+    normaliseStoryWord(words[index + offset] || '') === part));
+}
+
 function setStory(activeIndex, complete, suppliedRefs, candidate = session, live = true) {
   if (!candidate) return;
   const refs = suppliedRefs ?? { story, prefix: storyPrefix, clauses: storyClauses, alternative: storyAlternative };
@@ -148,11 +155,11 @@ function setStory(activeIndex, complete, suppliedRefs, candidate = session, live
       stepNumber.className = 'story-step-number'; stepNumber.setAttribute('aria-label', `Step ${index + 1}`); stepNumber.textContent = String(index + 1);
       clause.append(stepNumber, ' ');
       const rawWords = clauseData.text.split(/\s+/);
-      const references = clauseData.references.map(reference => reference.split(/\s+/).map(normaliseStoryWord)).sort((left, right) => right.length - left.length);
+      const matchReference = createStoryReferenceMatcher(clauseData.references);
       let offset = 0;
       const records = [];
       for (let wordIndex = 0; wordIndex < rawWords.length;) {
-        const match = references.find(reference => reference.every((part, partIndex) => normaliseStoryWord(rawWords[wordIndex + partIndex] || '') === part));
+        const match = matchReference(rawWords, wordIndex);
         const count = match?.length || 1;
         if (wordIndex) clause.append(' ');
         const container = match ? document.createElement('span') : clause;
