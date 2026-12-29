@@ -150,7 +150,7 @@ func assertTransportClassification(t *testing.T) {
 
 func assertPositiveConnectionFailures(t *testing.T) {
 	t.Helper()
-	for _, errno := range nativeConnectionErrnos() {
+	for _, errno := range (nativeSocketErrors{}).values() {
 		err := classifyTransport(context.Background(), context.Background(), &net.OpError{Op: "dial", Err: errno})
 		if !fault.Is(err, fault.Unavailable) {
 			t.Fatalf("known connection failure misclassified: %v", err)
@@ -182,7 +182,7 @@ func assertTransportTrustFailures(t *testing.T) {
 }
 
 func responseReadFixtureError() error {
-	native := nativeConnectionErrnos()
+	native := nativeSocketErrors{}.values()
 	if len(native) > 0 {
 		return native[0]
 	}

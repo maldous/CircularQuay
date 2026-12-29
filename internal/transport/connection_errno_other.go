@@ -2,8 +2,4 @@
 
 package transport
 
-// Unsupported platforms have no verified native socket-error mapping. They
-// fail closed: unknown transport errors cannot authorize a fallback.
-func knownConnectionErrno(error) bool { return false }
-
-func nativeConnectionErrnos() []error { return nil }
+type nativeSocketErrors = unsupportedSocketErrors

@@ -2,21 +2,10 @@
 
 package transport
 
-import (
-	"errors"
+import "golang.org/x/sys/windows"
 
-	"golang.org/x/sys/windows"
-)
+type nativeSocketErrors struct{}
 
-func knownConnectionErrno(err error) bool {
-	for _, value := range nativeConnectionErrnos() {
-		if errors.Is(err, value) {
-			return true
-		}
-	}
-	return false
-}
-
-func nativeConnectionErrnos() []error {
+func (nativeSocketErrors) values() []error {
 	return []error{windows.WSAECONNREFUSED, windows.WSAECONNRESET, windows.WSAETIMEDOUT, windows.WSAENETUNREACH, windows.WSAEHOSTUNREACH}
 }
