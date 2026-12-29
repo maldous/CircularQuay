@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -185,7 +186,7 @@ func (audit *auditRun) recordChecks(ctx context.Context, tools *qualifiedTools, 
 	testArguments := append([]string{"test", "-count=1", "-covermode=atomic", "-coverpkg=" + strings.Join(scope.coverage, ","), "-coverprofile=" + coveragePath}, scope.packages...)
 	goCheck := goSourceCheckSpec{name: "unit_tests", binary: audit.options.GoBinary, arguments: testArguments, directory: audit.root, environment: audit.environment, scope: scope, source: audit.report.Source}
 	audit.report.Checks = append(audit.report.Checks, executeGoSourceCheck(ctx, tools.commandFor("go"), goCheck))
-	audit.report.Checks = append(audit.report.Checks, coverageCheck(coveragePath, &audit.report.Coverage))
+	audit.report.Checks = append(audit.report.Checks, audit.producedCoverageCheck(coveragePath))
 	goCheck.name = "go_vet"
 	goCheck.arguments = append([]string{"vet"}, scope.packages...)
 	audit.report.Checks = append(audit.report.Checks, executeGoSourceCheck(ctx, tools.commandFor("go"), goCheck))
@@ -297,13 +298,18 @@ func metadataCheck(name string, valid bool) Check {
 }
 
 func coverageCheck(filename string, result *Coverage) Check {
-	check := Check{Name: "statement_coverage", Required: true, Status: "failed", Code: "coverage_missing_or_invalid"}
+	check := missingCoverageCheck()
 	file, err := platform.OpenProtected(filename, false)
 	if err != nil {
 		return check
 	}
 	defer func() { _ = file.Close() }()
-	parsed, err := ParseCoverage(file)
+	return scoreCoverage(file, result)
+}
+
+func scoreCoverage(reader io.Reader, result *Coverage) Check {
+	check := missingCoverageCheck()
+	parsed, err := ParseCoverage(reader)
 	if err != nil {
 		return check
 	}

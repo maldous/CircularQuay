@@ -266,33 +266,41 @@ func inspectSonarCounts(ctx context.Context, client *sonarClient, project string
 func inspectSonarMeasures(ctx context.Context, client *sonarClient, project string, summary *SonarSummary) error {
 	var measures struct {
 		Component struct {
-			Measures []struct {
-				Metric string `json:"metric"`
-				Value  string `json:"value"`
-			} `json:"measures"`
+			Measures []sonarMeasure `json:"measures"`
 		} `json:"component"`
 	}
 	if err := client.call(ctx, http.MethodGet, "/api/measures/component", url.Values{"component": {project}, "metricKeys": {"coverage,duplicated_lines_density"}}, &measures); err != nil {
 		return err
 	}
-	seen := map[string]bool{}
-	for _, measure := range measures.Component.Measures {
+	return recordSonarMeasures(measures.Component.Measures, summary)
+}
+
+type sonarMeasure struct {
+	Metric string `json:"metric"`
+	Value  string `json:"value"`
+}
+
+func recordSonarMeasures(rows []sonarMeasure, summary *SonarSummary) error {
+	// Require one value per requested metric so row order cannot decide the result.
+	values := make(map[string]float64, 2)
+	for _, measure := range rows {
 		number, err := parseSonarPercent(measure.Value)
 		if err != nil {
 			return err
 		}
-		switch measure.Metric {
-		case "coverage":
-			summary.Coverage = number
-			seen[measure.Metric] = true
-		case "duplicated_lines_density":
-			summary.Duplication = number
-			seen[measure.Metric] = true
+		if measure.Metric != "coverage" && measure.Metric != "duplicated_lines_density" {
+			continue
 		}
+		if _, exists := values[measure.Metric]; exists {
+			return errors.New("duplicate sonar metric")
+		}
+		values[measure.Metric] = number
 	}
-	if !seen["coverage"] || !seen["duplicated_lines_density"] {
+	if len(values) != 2 {
 		return errors.New("sonar coverage metrics missing")
 	}
+	summary.Coverage = values["coverage"]
+	summary.Duplication = values["duplicated_lines_density"]
 	return nil
 }
 

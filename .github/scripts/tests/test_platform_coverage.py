@@ -832,6 +832,20 @@ class WorkflowContracts(unittest.TestCase):
         value = self.source().split("\n  " + name + ":\n", 1)[1]
         return re.split(r"\n  (?=\S)", value, maxsplit=1)[0]
 
+    def test_raw_profiles_stay_separate_from_scored_bundles(self):
+        self.assertIn("retain_audit_evidence.py --producer ", self.job("assurance"))
+        for role, job in P.ROLES.items():
+            body = self.job(job)
+            name = "go-counter-original-" + role + "-${{ github.sha }}"
+            self.assertEqual(body.count(name), 1)
+            raw_step = body.split(name, 1)[1].split("\n      - name:", 1)[0]
+            directory = "cq-source-evidence" if role == "source" else "cq-platform-" + role
+            paths = [line.strip() for line in raw_step.splitlines() if "runner.temp" in line]
+            self.assertEqual(paths, ["${{ runner.temp }}/" + directory + "/raw/" + filename
+                                     for filename in ("coverage.out", "receipt.json")])
+            self.assertIn("if-no-files-found: error", raw_step)
+            self.assertIn("retention-days: 7", raw_step)
+
     def test_all_three_existing_native_calls_keep_full_default_selection(self):
         value = self.source()
         self.assertEqual(value.count("test -count=1 -p=1 -covermode=atomic"), 3)
@@ -1043,6 +1057,211 @@ class FormatterVisibilityContracts(unittest.TestCase):
             self.assertEqual(capture.call_args.args[0], ["/pinned/gofmt", "-d", "./owned.go"])
             self.assertEqual(capture.call_args.args[2], {"stdout": 8 << 20, "stderr": 1 << 20})
             self.assertEqual(json.loads((root / "cq-gofmt/formatter.json").read_bytes())["status"], "passed")
+
+
+class CanonicalProducerCoverageTests(unittest.TestCase):
+    def test_consolidates_counts_and_keeps_zero_coordinates_in_numeric_order(self):
+        raw = profile(
+            "shared.go:10.1,10.3 2 3",
+            "shared.go:2.1,2.3 3 0",
+            "zé.go:1.1,1.3 1 0",
+            "shared.go:1.2,1.6 0 0",
+            "linux.go:4.1,4.2 1 0",
+            "shared.go:10.1,10.3 2 18446744073709551615",
+            "shared.go:10.1,10.3 2 1",
+            "shared.go:2.1,2.3 3 0",
+        ).replace(b"\n", b"\r\n")
+        expected = profile(
+            "linux.go:4.1,4.2 1 0",
+            "shared.go:1.2,1.6 0 0",
+            "shared.go:2.1,2.3 3 0",
+            "shared.go:10.1,10.3 2 18446744073709551615",
+            "zé.go:1.1,1.3 1 0",
+        )
+        tracked = TRACKED | {"zé.go"}
+        actual = P.canonical_coverage(raw, tracked)
+        self.assertEqual(actual, expected)
+        self.assertEqual(P.profile(actual, tracked), P.profile(raw, tracked))
+
+    def test_refuses_incomplete_non_atomic_or_non_utf8_input(self):
+        full = profile("shared.go:1.1,2.2 1 1")
+        for raw in (
+            b"",
+            b"mode: atomic\n",
+            b"mode: atomic\r",
+            full[:-1],
+            full + b"\n",
+            full.replace(b"mode: atomic", b"mode: count"),
+            full.replace(b"mode: atomic", b"mode: set"),
+            full.replace(b"shared.go", b"shar\xffd.go"),
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                P.canonical_coverage(raw, TRACKED)
+
+    def test_requires_tracked_production_go_files(self):
+        invalid = {"owned_test.go", "owned.txt", "./owned.go", "../owned.go", "/owned.go",
+                   "sub//owned.go", "sub/../owned.go", "colon:name.go", "back\\slash.go",
+                   "nul\x00.go", "control\x01.go", "delete\x7f.go"}
+        tracked = TRACKED | invalid
+        for name in sorted(invalid | {"untracked.go"}):
+            with self.subTest(name=name), self.assertRaises(P.InvalidEvidence):
+                P.canonical_coverage(profile(f"{name}:1.1,2.2 1 1"), tracked)
+
+    def test_numeric_fields_are_bounded_and_canonical(self):
+        upper = profile("shared.go:10000000.10000000,10000000.10000000 10000000 18446744073709551615")
+        self.assertEqual(P.canonical_coverage(upper, TRACKED), upper)
+        for suffix in (
+            "0.1,2.2 1 1",
+            "1.1,2.10000001 1 1",
+            "1.1,2.2 10000001 1",
+            "1.1,2.2 1 18446744073709551616",
+            "2.1,1.2 1 1",
+            "01.1,2.2 1 1",
+            "1.1,2.2 01 1",
+            "1.1,2.2 1 01",
+            "1.1,2.2 +1 1",
+            "1.1,2.2 1 -1",
+            "1.1,2.2 1 ١",
+        ):
+            with self.subTest(suffix=suffix), self.assertRaises(P.InvalidEvidence):
+                P.canonical_coverage(profile("shared.go:" + suffix), TRACKED)
+
+    def test_refuses_mismatched_statement_counts_and_empty_denominator(self):
+        for raw in (profile("shared.go:1.1,2.2 1 0", "shared.go:1.1,2.2 2 9"),
+                    profile("shared.go:1.1,2.2 0 2")):
+            with self.subTest(raw=raw), self.assertRaises(P.InvalidEvidence):
+                P.canonical_coverage(raw, TRACKED)
+
+    def test_keeps_the_unique_statement_denominator_ceiling(self):
+        rows = [f"shared.go:{line}.1,{line}.2 10000000 0" for line in range(1, 12)]
+        complete = profile(*rows[:10])
+        self.assertEqual(P.canonical_coverage(complete, TRACKED), complete)
+        with self.assertRaises(P.InvalidEvidence):
+            P.canonical_coverage(profile(*rows), TRACKED)
+
+    def test_limits_distinct_coordinates_without_counting_duplicate_rows(self):
+        rows = [f"shared.go:{line}.1,{line}.2 1 0" for line in range(1, 4)]
+        with mock.patch.object(P, "MAX_RAW_COORDINATES", 2):
+            self.assertEqual(P.canonical_coverage(profile(*rows[:2], *rows[:2]), TRACKED), profile(*rows[:2]))
+            with self.assertRaises(P.InvalidEvidence):
+                P.canonical_coverage(profile(*rows), TRACKED)
+
+    def test_checks_raw_input_row_and_canonical_output_bounds_independently(self):
+        base = profile("shared.go:1.1,2.2 1 1")
+        row_size = len(base.splitlines()[1])
+        with mock.patch.object(P, "MAX_RAW_PROFILE", len(base)), mock.patch.object(P, "MAX_RAW_ROW", row_size):
+            self.assertEqual(P.canonical_coverage(base, TRACKED), base)
+            with self.assertRaises(P.InvalidEvidence):
+                P.canonical_coverage(base + b"\n", TRACKED)
+        with mock.patch.object(P, "MAX_RAW_ROW", row_size - 1), self.assertRaises(P.InvalidEvidence):
+            P.canonical_coverage(base, TRACKED)
+        with mock.patch.object(P, "MAX_RAW_ROW", row_size - 3), self.assertRaises(P.InvalidEvidence):
+            P.canonical_coverage(base, TRACKED)
+        with mock.patch.object(P, "MAX_PROFILE", len(base) - 1), self.assertRaises(P.InvalidEvidence):
+            P.canonical_coverage(base, TRACKED)
+
+
+class RetainProducerCoverageTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.raw_path = self.root / "coverage.out"
+        self.step = self.root / "step"
+        self.build = {"go_flags": "", "cgo_selector": "default", "scope": "default-all-packages-no-tags"}
+        before = {"version": 1, "kind": "platform-counter-preflight", "role": "linux", "source": SOURCE,
+                  "toolchain": tool("linux"), "producer": producer("linux"), "build": self.build}
+        P.write_new(self.root / "before.json", P.encoded(before))
+        self.identities = self.patch("source_identity", return_value=(SOURCE, TRACKED))
+        self.patch("tool_identity", return_value=tool("linux"))
+        self.patch("origin", return_value=producer("linux"))
+        self.patch("build_options", return_value=self.build)
+        self.evidence = self.patch("write_raw_evidence")
+
+    def patch(self, name, **kwargs):
+        patcher = mock.patch.object(P, name, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def retain(self, raw):
+        self.raw_path.write_bytes(raw)
+        if os.name == "posix":
+            self.raw_path.chmod(0o600)
+        return P.retain(self.root / "source", COMMIT, self.root / "fake-go", "linux", self.root, 7, self.step)
+
+    def test_retains_large_complete_duplicate_input_with_original_exit_and_canonical_pin(self):
+        relative = "/".join(["segments" * 12] * 10 + ["owned.go"])
+        self.identities.return_value = SOURCE, TRACKED | {relative}
+        expected = profile(f"{relative}:1.1,2.2 2 3", "shared.go:4.1,4.2 1 0")
+        header, row = profile(f"{relative}:1.1,2.2 2 3").splitlines(keepends=True)
+        zero = profile("shared.go:4.1,4.2 1 0").splitlines(keepends=True)[1]
+        raw = header + row * (P.MAX_PROFILE // len(row) + 1) + zero
+        self.assertGreater(len(raw), P.MAX_PROFILE)
+        self.assertLess(len(raw), P.MAX_RAW_PROFILE)
+        result = self.retain(raw)
+        self.assertEqual(self.raw_path.read_bytes(), raw)
+        self.assertEqual((self.root / "bundle" / "coverage.out").read_bytes(), expected)
+        metadata = P.strict_json((self.root / "bundle" / "platform-metadata.json").read_bytes())
+        self.assertEqual(metadata["test"]["exit_code"], 7)
+        self.assertFalse(metadata["production_qualified"])
+        self.assertEqual(result["coverage"], {"mode": "atomic", "bytes": len(expected), "sha256": P.digest(expected)})
+        self.assertIn(P.digest(expected), self.step.read_text())
+        self.evidence.assert_called_once_with(self.root, raw, expected, SOURCE, "linux")
+
+    def test_source_drift_after_canonicalization_publishes_nothing(self):
+        raw = profile("shared.go:1.1,2.2 1 1", "shared.go:1.1,2.2 1 2")
+        self.identities.side_effect = [(SOURCE, TRACKED), (dict(SOURCE, tree="e" * 40), TRACKED)]
+        with self.assertRaises(P.InvalidEvidence):
+            self.retain(raw)
+        self.assertEqual(self.raw_path.read_bytes(), raw)
+        self.assertFalse((self.root / "bundle").exists())
+        self.assertFalse(self.step.exists())
+        self.evidence.assert_not_called()
+
+
+class RawEvidenceContracts(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.original = self.root / "coverage.out"
+        self.retained = self.root / "raw" / "coverage.out"
+        self.receipt = self.root / "raw" / "receipt.json"
+        self.raw = profile("shared.go:1.1,2.2 2 0", "shared.go:1.1,2.2 2 7").replace(b"\n", b"\r\n")
+        self.canonical = profile("shared.go:1.1,2.2 2 7")
+        P.write_new(self.original, self.raw)
+
+    def test_records_exact_raw_bytes_and_binds_both_digests_to_source_and_role(self):
+        P.write_raw_evidence(self.root, self.raw, self.canonical, SOURCE, "windows")
+        self.assertEqual(self.original.read_bytes(), self.raw)
+        self.assertEqual(self.retained.read_bytes(), self.raw)
+        self.assertEqual(json.loads(self.receipt.read_bytes()), {
+            "version": 1, "role": "windows", "commit": COMMIT, "tree": TREE,
+            "raw_bytes": len(self.raw), "raw_sha256": hashlib.sha256(self.raw).hexdigest(),
+            "canonical_bytes": len(self.canonical), "canonical_sha256": hashlib.sha256(self.canonical).hexdigest(),
+        })
+        self.assertFalse((self.root / "bundle").exists())
+
+    def test_refuses_invalid_role_commit_or_tree_before_creating_evidence(self):
+        cases = (("unknown role", "other", SOURCE),
+                 ("invalid commit", "linux", dict(SOURCE, commit="x" * 40)),
+                 ("invalid tree", "linux", dict(SOURCE, tree="b" * 39)))
+        for case, role, source in cases:
+            with self.subTest(case=case), self.assertRaises(P.InvalidEvidence):
+                P.write_raw_evidence(self.root, self.raw, self.canonical, source, role)
+            self.assertFalse(self.retained.parent.exists())
+        self.assertEqual(self.original.read_bytes(), self.raw)
+
+    def test_refuses_second_write_without_clobbering_raw_bytes_or_receipt(self):
+        P.write_raw_evidence(self.root, self.raw, self.canonical, SOURCE, "linux")
+        original_receipt = self.receipt.read_bytes()
+        other = profile("shared.go:1.1,2.2 2 9")
+        other_source = dict(SOURCE, commit="d" * 40, tree="e" * 40)
+        with self.assertRaises(FileExistsError):
+            P.write_raw_evidence(self.root, other, other, other_source, "macos")
+        self.assertEqual(self.original.read_bytes(), self.raw)
+        self.assertEqual(self.retained.read_bytes(), self.raw)
+        self.assertEqual(self.receipt.read_bytes(), original_receipt)
 
 
 if __name__ == "__main__":

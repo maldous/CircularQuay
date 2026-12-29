@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -11,7 +12,14 @@ import stat
 import subprocess
 from pathlib import Path
 
+SPEC = importlib.util.spec_from_file_location(
+    "cq_source_retention_platform", Path(__file__).with_name("platform_coverage.py"))
+assert SPEC is not None and SPEC.loader is not None
+PC = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PC)
+
 MAX_COVERAGE = 16 << 20
+MAX_RAW_COVERAGE = 32 << 20
 MAX_REPORT = 4 << 20
 MAX_LINE = 1 << 20
 MODULE = "github.com/maldous/CircularQuay/"
@@ -166,8 +174,17 @@ def source_runtime(report: dict[str, object]) -> dict[str, str]:
 
 
 def report_metadata(content: bytes, expected: str) -> dict[str, object]:
+    return select_report_metadata(decode_report(content), expected)
+
+
+def decode_report(content: bytes) -> dict[str, object]:
     report = json.loads(content, object_pairs_hook=unique_object, parse_constant=reject_constant)
-    require(isinstance(report, dict) and type(report.get("version")) is int)
+    require(isinstance(report, dict))
+    return report
+
+
+def select_report_metadata(report: dict[str, object], expected: str) -> dict[str, object]:
+    require(type(report.get("version")) is int)
     require(report["version"] == 1 and report.get("profile") == "source")
     require(report.get("commit") == expected)
     require(type(report.get("passed")) is bool and report.get("production_qualified") is False)
@@ -187,13 +204,45 @@ def report_metadata(content: bytes, expected: str) -> dict[str, object]:
     return result
 
 
-def retain(source: Path, audit: Path, output: Path, expected: str) -> dict[str, object]:
+def verify_coverage_bytes(content: bytes, provenance: dict[str, object], name: str, maximum: int) -> None:
+    size, digest = provenance[name + "_bytes"], provenance[name + "_sha256"]
+    require(type(size) is int and 0 < size <= maximum and size == len(content))
+    require(isinstance(digest, str) and HEX64.fullmatch(digest) is not None)
+    require(hashlib.sha256(content).hexdigest() == digest)
+
+
+def verify_coverage_accounting(summary: object, content: bytes, tracked: set[str]) -> None:
+    require(isinstance(summary, dict))
+    blocks = PC.profile(content, tracked)
+    covered = sum(statements for statements, executions in blocks.values() if executions > 0)
+    total = sum(statements for statements, _ in blocks.values())
+    for name, count in (("covered_statements", covered), ("total_statements", total)):
+        reported = summary.get(name)
+        require(type(reported) is int and reported == count)
+
+
+def producer_coverage(raw: bytes, report: dict[str, object], tracked: set[str]) -> bytes:
+    provenance = report.get("coverage_provenance")
+    require(isinstance(provenance, dict) and set(provenance) ==
+            {"raw_sha256", "raw_bytes", "canonical_sha256", "canonical_bytes"})
+    verify_coverage_bytes(raw, provenance, "raw", MAX_RAW_COVERAGE)
+    content = PC.canonical_coverage(raw, tracked)
+    verify_coverage_bytes(content, provenance, "canonical", MAX_COVERAGE)
+    verify_coverage_accounting(report.get("coverage"), content, tracked)
+    return content
+
+
+def retain(source: Path, audit: Path, output: Path, expected: str, *, producer: bool = False) -> dict[str, object]:
     tracked = tracked_source(source, expected)
     audit = private_directory(audit)
-    coverage = bounded_file(audit / "coverage.out", MAX_COVERAGE)
+    raw = bounded_file(audit / "coverage.out", MAX_RAW_COVERAGE if producer else MAX_COVERAGE)
     report = bounded_file(audit / "report.json", MAX_REPORT)
+    decoded_report = decode_report(report)
+    metadata = select_report_metadata(decoded_report, expected)
+    if producer:
+        require("source" in metadata)
+    coverage = producer_coverage(raw, decoded_report, tracked) if producer else raw
     validate_coverage(coverage, tracked)
-    metadata = report_metadata(report, expected)
     tree = git_output(source, "rev-parse", "HEAD^{tree}").decode().strip()
     if "source" in metadata:
         require(metadata["source"]["tree"] == tree)
@@ -208,11 +257,13 @@ def retain(source: Path, audit: Path, output: Path, expected: str) -> dict[str, 
     require(output.parent.resolve(strict=True) == output.parent)
     require(not output.is_relative_to(source.absolute()) and not output.is_relative_to(audit))
     output.mkdir(mode=0o700, exist_ok=False)
+    if producer:
+        PC.write_raw_evidence(output, raw, coverage, metadata["source"], "source")
     for name, data in (("coverage.out", coverage), ("metadata.json", encoded)):
         descriptor = os.open(output / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(data)
-    return {"retained_files": 2, "commit": expected, "audit_passed": metadata["passed"]}
+    return {"retained_files": 4 if producer else 2, "commit": expected, "audit_passed": metadata["passed"]}
 
 
 def main() -> int:
@@ -221,10 +272,11 @@ def main() -> int:
     parser.add_argument("--audit", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--expected-commit", required=True)
+    parser.add_argument("--producer", action="store_true", help="verify and retain producer coverage provenance")
     args = parser.parse_args()
     try:
-        result = retain(args.source, args.audit, args.output, args.expected_commit)
-    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
+        result = retain(args.source, args.audit, args.output, args.expected_commit, producer=args.producer)
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
         print("Bounded audit evidence was not retained.")
         return 1
     print(json.dumps(result, sort_keys=True))

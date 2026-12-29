@@ -72,3 +72,31 @@ func TestCoverageMergesRepeatedWholeModuleBlocks(t *testing.T) {
 		t.Fatalf("cross-package coverage did not preserve denominator: %+v, %v", result, err)
 	}
 }
+
+func TestCoverageRejectsAmbiguousCoordinates(t *testing.T) {
+	const source = modulePrefix + "owned.go:"
+	for _, padded := range []string{"01.2,3.4", "1.02,3.4", "1.2,03.4", "1.2,3.04"} {
+		t.Run(padded, func(t *testing.T) {
+			first := source + "1.2,3.4 2 0\n"
+			second := source + padded + " 3 1\n"
+			for _, rows := range []string{first + second, second + first, first + source + padded + " 2 1\n"} {
+				got, err := ParseCoverage(strings.NewReader("mode: atomic\n" + rows))
+				if err == nil || got != (Coverage{}) {
+					t.Fatalf("ambiguous block returned %+v, %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCoveragePreservesConsistentCoordinateSpelling(t *testing.T) {
+	const row = modulePrefix + "owned.go:01.2,3.04 2 "
+	for _, mode := range []string{"set", "count", "atomic"} {
+		profile := "mode: " + mode + "\n" + row + "0\n" + row + "1\n" +
+			modulePrefix + "other.go:1.2,3.4 2 0\n"
+		got, err := ParseCoverage(strings.NewReader(profile))
+		if err != nil || got != (Coverage{Covered: 2, Total: 4, Percent: 50, Files: 2}) {
+			t.Fatalf("%s coverage changed: %+v, %v", mode, got, err)
+		}
+	}
+}

@@ -37,10 +37,14 @@ ROLES = {"linux": "tests", "macos": "native-macos", "windows": "native-windows",
 PLATFORMS = {"linux": {"linux/amd64"}, "macos": {"darwin/amd64", "darwin/arm64"},
              "windows": {"windows/amd64", "windows/arm64"}, "source": {"linux/amd64"}}
 MAX_PROFILE = 16 << 20
+MAX_RAW_PROFILE = 32 << 20
+MAX_RAW_ROW = 1 << 20
+MAX_RAW_COORDINATES = 200_000
 MAX_METADATA = 1 << 20
 MAX_ARCHIVE = 32 << 20
 MAX_TOOL = 128 << 20
 BLOCK = re.compile(r"(.+):([0-9]+)\.([0-9]+),([0-9]+)\.([0-9]+) ([0-9]+) ([0-9]+)")
+UNSAFE_PRODUCER_PATH = re.compile(r"[\x00-\x1f\x7f\\:]")
 STATUSES = {"passed", "failed", "not_run", "skipped", "cancelled"}
 TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 
@@ -337,6 +341,44 @@ def coverage_block(row, tracked):
     return (match[1], *coordinates), statements, count
 
 
+def canonical_coverage_row(key, statements, count):
+    name, start_line, start_column, end_line, end_column = key
+    return f"{name}:{start_line}.{start_column},{end_line}.{end_column} {statements} {count}"
+
+
+def safe_producer_coverage_path(relative):
+    return (relative.endswith(".go") and UNSAFE_PRODUCER_PATH.search(relative) is None
+            and all(part not in ("", ".", "..") for part in relative.split("/")))
+
+
+def canonical_coverage(raw, tracked):
+    """Consolidate producer duplicates without dropping any observed coordinates."""
+    require(0 < len(raw) <= MAX_RAW_PROFILE and raw.endswith(b"\n"))
+    rows = io.BytesIO(raw)
+    require(rows.readline(len(b"mode: atomic\r\n")) in (b"mode: atomic\n", b"mode: atomic\r\n"))
+    blocks = {}
+    for line in iter(lambda: rows.readline(MAX_RAW_ROW + 3), b""):
+        require(line.endswith(b"\n"))
+        body = line[:-1].removesuffix(b"\r")
+        require(len(body) <= MAX_RAW_ROW)
+        row = body.decode("utf-8")
+        key, statements, count = coverage_block(row, tracked)
+        require(safe_producer_coverage_path(key[0][len(MODULE):]) and max(key[1:]) <= 10_000_000)
+        require(row == canonical_coverage_row(key, statements, count))
+        previous = blocks.get(key, (statements, 0))
+        require(previous[0] == statements)
+        blocks[key] = (statements, max(previous[1], count))
+        require(len(blocks) <= MAX_RAW_COORDINATES)
+    require(0 < sum(value[0] for value in blocks.values()) <= 100_000_000)
+    output = io.BytesIO()
+    output.write(b"mode: atomic\n")
+    for key, (statements, count) in sorted(blocks.items()):
+        line = (canonical_coverage_row(key, statements, count) + "\n").encode("utf-8")
+        require(output.tell() + len(line) <= MAX_PROFILE)
+        output.write(line)
+    return output.getvalue()
+
+
 def begin(source, expected, binary, role, output):
     require(role in {"linux", "macos", "windows"})
     before, _ = source_identity(source, expected)
@@ -373,7 +415,8 @@ def retain(source, expected, binary, role, output, exit_code, step_output):
     current, tracked = source_identity(source, expected)
     require(current == before["source"] and tool_identity(binary, role) == before["toolchain"])
     require(origin(role) == before["producer"] and build_options() == before["build"])
-    content = safe_file(output / "coverage.out", MAX_PROFILE, True)
+    raw = safe_file(output / "coverage.out", MAX_RAW_PROFILE, True)
+    content = canonical_coverage(raw, tracked)
     profile(content, tracked)
     require(source_identity(source, expected)[0] == current)
     value = dict(before, kind="platform-counters", source_before_after_equal=True,
@@ -382,6 +425,7 @@ def retain(source, expected, binary, role, output, exit_code, step_output):
                        "package_parallelism": 1, "tags": [], "exit_code": exit_code},
                  production_qualified=False)
     metadata = encoded(value)
+    write_raw_evidence(output, raw, content, current, role)
     bundle = new_directory(output / "bundle", source)
     write_new(bundle / "coverage.out", content)
     write_new(bundle / "platform-metadata.json", metadata)
@@ -650,6 +694,25 @@ def validate_pins(pins, source):
         require(common == reference)
         result = pins["original_job_results"][ROLES[role]]
         require(type(result) is str and result in {"success", "failure", "cancelled", "skipped"})
+
+
+def write_raw_evidence(output, raw, content, current, role):
+    """Preserve the exact validated counter stream outside the scored bundle."""
+    require(role in ROLES and 0 < len(raw) <= MAX_RAW_PROFILE and 0 < len(content) <= MAX_PROFILE)
+    hex_value(current["commit"], 40)
+    hex_value(current["tree"], 40)
+    receipt = {"version": 1, "role": role, "commit": current["commit"], "tree": current["tree"],
+               "raw_bytes": len(raw), "raw_sha256": digest(raw),
+               "canonical_bytes": len(content), "canonical_sha256": digest(content)}
+    target = output / "raw"
+    require(output.resolve(strict=True) == output.absolute())
+    target.mkdir(mode=0o700)
+    path = target / "coverage.out"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags, 0o600), "wb") as stream:
+        require(stream.write(raw) == len(raw))
+    require(safe_file(path, MAX_RAW_PROFILE, True) == raw)
+    write_new(target / "receipt.json", encoded(receipt))
 
 
 def main():

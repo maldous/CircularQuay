@@ -17,8 +17,9 @@ const maximumCoverageProfileBytes = 16 << 20
 var coverageLine = regexp.MustCompile(`^(.+):([0-9]+)\.([0-9]+),([0-9]+)\.([0-9]+) ([0-9]+) ([0-9]+)$`)
 
 type coverageBlock struct {
-	statements int64
-	covered    bool
+	coordinateText string
+	statements     int64
+	covered        bool
 }
 
 // Coverage is statement/block coverage, not branch coverage or proof of correctness.
@@ -85,14 +86,24 @@ func parseCoverageBlock(line string) (name, key string, block coverageBlock, err
 	if err != nil {
 		return "", "", block, errors.New("invalid execution count")
 	}
-	return name, strings.Join(parts[1:6], ":"), coverageBlock{statements: statements, covered: executions > 0}, nil
+	// Index by numeric position, but retain the spelling so mixed representations
+	// cannot silently change the denominator or merge ambiguous evidence.
+	block = coverageBlock{
+		coordinateText: strings.Join(parts[2:6], ":"),
+		statements:     statements,
+		covered:        executions > 0,
+	}
+	for i := 2; i < 6; i++ {
+		parts[i] = strings.TrimLeft(parts[i], "0")
+	}
+	return name, strings.Join(parts[1:6], ":"), block, nil
 }
 
 // Whole-module coverage repeats blocks across test binaries. Coordinates must
 // agree on NumStmt. Union execution while counting each statement only once.
 func (result *Coverage) mergeBlock(blocks map[string]coverageBlock, key string, block coverageBlock) error {
 	if previous, exists := blocks[key]; exists {
-		if previous.statements != block.statements {
+		if previous.coordinateText != block.coordinateText || previous.statements != block.statements {
 			return errors.New("inconsistent coverage block")
 		}
 		if block.covered && !previous.covered {

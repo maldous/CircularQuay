@@ -298,6 +298,16 @@ jobs:
             ${{ runner.temp }}/cq-platform-linux/bundle/platform-metadata.json
           if-no-files-found: error
           retention-days: 7
+      - name: Preserve original Linux counters and receipt
+        if: ${{ always() && steps.native_counters.outputs.descriptor != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-counter-original-linux-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/cq-platform-linux/raw/coverage.out
+            ${{ runner.temp }}/cq-platform-linux/raw/receipt.json
+          if-no-files-found: error
+          retention-days: 7
   native-macos:
     name: macOS synthetic tests
     runs-on: macos-15-intel
@@ -349,6 +359,16 @@ jobs:
           path: |
             ${{ runner.temp }}/cq-platform-macos/bundle/coverage.out
             ${{ runner.temp }}/cq-platform-macos/bundle/platform-metadata.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve original macOS counters and receipt
+        if: ${{ always() && steps.native_counters.outputs.descriptor != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-counter-original-macos-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/cq-platform-macos/raw/coverage.out
+            ${{ runner.temp }}/cq-platform-macos/raw/receipt.json
           if-no-files-found: error
           retention-days: 7
   native-windows:
@@ -404,6 +424,16 @@ jobs:
           path: |
             ${{ runner.temp }}/cq-platform-windows/bundle/coverage.out
             ${{ runner.temp }}/cq-platform-windows/bundle/platform-metadata.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve original Windows counters and receipt
+        if: ${{ always() && steps.native_counters.outputs.descriptor != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-counter-original-windows-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/cq-platform-windows/raw/coverage.out
+            ${{ runner.temp }}/cq-platform-windows/raw/receipt.json
           if-no-files-found: error
           retention-days: 7
   cross-build:
@@ -618,7 +648,7 @@ jobs:
           umask 077
           # The raw failed report and exit remain unchanged. Retention itself
           # cannot manufacture a qualification pass.
-          python3 -B .github/scripts/retain_audit_evidence.py \
+          python3 -B .github/scripts/retain_audit_evidence.py --producer \
             --source "$GITHUB_WORKSPACE" --audit "$CQ_AUDIT_DIRECTORY/evidence" \
             --output "$RUNNER_TEMP/cq-source-evidence" --expected-commit "$GITHUB_SHA"
           test -f "$RUNNER_TEMP/cq-source-evidence/coverage.out"
@@ -651,6 +681,16 @@ jobs:
           path: |
             ${{ runner.temp }}/cq-source-evidence/coverage.out
             ${{ runner.temp }}/cq-source-evidence/metadata.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve original Source audit counters and receipt
+        if: ${{ always() && steps.retain_audit.outcome == 'success' && steps.retain_audit.outputs.retained == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-counter-original-source-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/cq-source-evidence/raw/coverage.out
+            ${{ runner.temp }}/cq-source-evidence/raw/receipt.json
           if-no-files-found: error
           retention-days: 7
   platform-coverage:

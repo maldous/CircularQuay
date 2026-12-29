@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -259,6 +262,157 @@ class RetentionContracts(unittest.TestCase):
         self.assertEqual(1, failed.returncode)
         self.assertEqual("Bounded audit evidence was not retained.\n", failed.stdout)
         self.assertEqual("", failed.stderr)
+
+
+class SourceProducerContracts(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve(strict=True)
+        self.source = self.root / "source"
+        self.source.mkdir(mode=0o700)
+        self.audit = self.root / "audit"
+        self.audit.mkdir(mode=0o700)
+        self.output = self.root / "retained"
+        self.commit, self.tree = "1" * 40, "2" * 40
+        owned = RETAIN.MODULE.encode() + b"owned.go:"
+        covered = owned + b"1.1,1.9 2 5\n"
+        uncovered = owned + b"2.1,2.9 1 0\n"
+        self.raw = b"mode: atomic\n" + uncovered + owned + b"1.1,1.9 2 0\n" + covered
+        self.canonical = b"mode: atomic\n" + covered + uncovered
+        self.provenance = {
+            "raw_bytes": len(self.raw), "raw_sha256": hashlib.sha256(self.raw).hexdigest(),
+            "canonical_bytes": len(self.canonical), "canonical_sha256": hashlib.sha256(self.canonical).hexdigest(),
+        }
+        self.summary = {"covered_statements": 2, "total_statements": 3, "statement_percent": 200 / 3, "files": 1}
+        self.report = {
+            "version": 1, "profile": "source", "commit": self.commit,
+            "source": {"commit": self.commit, "tree": self.tree, "manifest_sha256": "3" * 64},
+            "passed": False, "production_qualified": False,
+            "checks": [{"name": "statement_coverage", "status": "failed", "required": True}],
+            "coverage_provenance": dict(self.provenance), "coverage": dict(self.summary),
+            "limitations": ["private fixture note"],
+        }
+        git = mock.patch.object(RETAIN, "git_output", side_effect=self.git_observation)
+        git.start()
+        self.addCleanup(git.stop)
+
+    def git_observation(self, source: Path, *arguments: str) -> bytes:
+        self.assertEqual(self.source, source)
+        return {
+            ("rev-parse", "--show-toplevel"): str(self.source).encode(),
+            ("rev-parse", "HEAD"): self.commit.encode(),
+            ("rev-parse", "HEAD^{tree}"): self.tree.encode(),
+            ("status", "--porcelain", "--untracked-files=no"): b"",
+            ("ls-files", "-z", "--", "*.go"): b"owned.go\0",
+        }[arguments]
+
+    def write_inputs(self) -> bytes:
+        report = json.dumps(self.report).encode()
+        for name, data in (("coverage.out", self.raw), ("report.json", report)):
+            path = self.audit / name
+            path.write_bytes(data)
+            path.chmod(0o600)
+        return report
+
+    def retain(self, *, producer: bool = True) -> dict:
+        return RETAIN.retain(self.source, self.audit, self.output, self.commit, producer=producer)
+
+    def run_producer_cli(self) -> tuple[int, str, str]:
+        argv = [str(SCRIPT), "--source", str(self.source), "--audit", str(self.audit),
+                "--output", str(self.output), "--expected-commit", self.commit, "--producer"]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            exit_code = RETAIN.main()
+        return exit_code, out.getvalue(), err.getvalue()
+
+    def test_producer_retains_canonical_and_original_without_promoting_failed_audit(self) -> None:
+        original_report = self.write_inputs()
+        exit_code, out, err = self.run_producer_cli()
+        self.assertEqual((0, ""), (exit_code, err))
+        self.assertEqual({"retained_files": 4, "commit": self.commit, "audit_passed": False}, json.loads(out))
+        self.assertEqual(self.canonical, (self.output / "coverage.out").read_bytes())
+        self.assertEqual(self.raw, (self.output / "raw" / "coverage.out").read_bytes())
+        receipt = json.loads((self.output / "raw" / "receipt.json").read_bytes())
+        self.assertEqual(dict(self.provenance, version=1, role="source", commit=self.commit, tree=self.tree), receipt)
+        metadata = json.loads((self.output / "metadata.json").read_bytes())
+        self.assertEqual(self.provenance["canonical_sha256"], metadata["coverage_sha256"])
+        self.assertEqual(hashlib.sha256(original_report).hexdigest(), metadata["original_report_sha256"])
+        self.assertEqual(self.report["checks"], metadata["checks"])
+        self.assertFalse(metadata["passed"])
+        self.assertFalse(metadata["production_qualified"])
+        self.assertNotIn("private fixture note", json.dumps(metadata))
+        self.assertEqual(original_report, (self.audit / "report.json").read_bytes())
+        self.assertEqual(self.raw, (self.audit / "coverage.out").read_bytes())
+
+    def test_producer_bounds_raw_and_canonical_independently_of_legacy_input(self) -> None:
+        self.write_inputs()
+        with mock.patch.object(RETAIN, "MAX_RAW_COVERAGE", len(self.raw) - 1):
+            with self.assertRaises(RETAIN.InvalidEvidence):
+                self.retain()
+        with mock.patch.object(RETAIN, "MAX_COVERAGE", len(self.canonical) - 1):
+            with self.assertRaises(RETAIN.InvalidEvidence):
+                self.retain()
+        with mock.patch.object(RETAIN, "MAX_COVERAGE", len(self.canonical)):
+            with self.assertRaises(RETAIN.InvalidEvidence):
+                self.retain(producer=False)
+            self.assertFalse(self.output.exists())
+            self.retain()
+        self.assertEqual(self.canonical, (self.output / "coverage.out").read_bytes())
+
+    def test_producer_rejects_wrong_or_noncanonical_provenance(self) -> None:
+        changes = (
+            {"raw_bytes": 0}, {"raw_bytes": True}, {"raw_bytes": len(self.raw) - 1},
+            {"canonical_bytes": float(len(self.canonical))}, {"canonical_bytes": len(self.canonical) + 1},
+            {"raw_sha256": "a" * 64}, {"raw_sha256": self.provenance["raw_sha256"].upper()},
+            {"canonical_sha256": 1}, {"canonical_sha256": "a" * 64}, {"unexpected": 1},
+        )
+        for changed in changes:
+            with self.subTest(changed=changed):
+                self.report["coverage_provenance"] = dict(self.provenance, **changed)
+                self.write_inputs()
+                with self.assertRaises(RETAIN.InvalidEvidence):
+                    self.retain()
+                self.assertFalse(self.output.exists())
+
+    def test_producer_requires_provenance_without_falling_back(self) -> None:
+        del self.report["coverage_provenance"]
+        self.write_inputs()
+        self.assertEqual((1, "Bounded audit evidence was not retained.\n", ""), self.run_producer_cli())
+        self.assertFalse(self.output.exists())
+        self.retain(producer=False)
+        self.assertEqual(self.raw, (self.output / "coverage.out").read_bytes())
+        self.assertFalse((self.output / "raw").exists())
+
+    def test_producer_rejects_unowned_raw_rows_after_digest_verification(self) -> None:
+        self.raw += RETAIN.MODULE.encode() + b"untracked.go:1.1,1.9 1 0\n"
+        self.report["coverage_provenance"].update(
+            raw_bytes=len(self.raw), raw_sha256=hashlib.sha256(self.raw).hexdigest())
+        self.write_inputs()
+        with self.assertRaises(ValueError):
+            self.retain()
+        self.assertFalse(self.output.exists())
+
+    def test_producer_requires_exact_typed_statement_counts(self) -> None:
+        for summary in (None, dict(self.summary, covered_statements=1), dict(self.summary, total_statements=4),
+                        dict(self.summary, total_statements=float(self.summary["total_statements"])),
+                        dict(self.summary, covered_statements=True)):
+            with self.subTest(summary=summary):
+                self.report["coverage"] = summary
+                self.write_inputs()
+                with self.assertRaises(RETAIN.InvalidEvidence):
+                    self.retain()
+                self.assertFalse(self.output.exists())
+
+    def test_producer_requires_report_source_to_match_checkout(self) -> None:
+        original = self.report["source"]
+        for source in (None, dict(original, tree="4" * 40)):
+            with self.subTest(source=source):
+                self.report["source"] = source
+                self.write_inputs()
+                with self.assertRaises(RETAIN.InvalidEvidence):
+                    self.retain()
+                self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":

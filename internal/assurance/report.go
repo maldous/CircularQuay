@@ -47,6 +47,7 @@ type Report struct {
 	CompletedAt         time.Time           `json:"completed_at"`
 	Passed              bool                `json:"passed"`
 	ProductionQualified bool                `json:"production_qualified"`
+	CoverageProvenance  *CoverageProvenance `json:"coverage_provenance,omitempty"`
 	Coverage            Coverage            `json:"coverage"`
 	Source              *SourceIdentity     `json:"source,omitempty"`
 	Sonar               *SonarSummary       `json:"sonar,omitempty"`
