@@ -140,6 +140,7 @@ test('entry detection recognizes the actual verifier through an owned symlink ra
   assert.equal(await V.isMain(entry), true); assert.equal(await V.isMain(alias), true);
   assert.equal(await V.isMain(''), false); assert.equal(await V.isMain(join(root, 'missing')), false);
   assert.equal(await V.isMain(fileURLToPath(import.meta.url)), false);
+  await assert.rejects(V.isMain('\0'), { code: 'ERR_INVALID_ARG_VALUE' });
 });
 
 test('actual owned-report verifier CLI enters its tracked module with success and refusal exit evidence', async t => {

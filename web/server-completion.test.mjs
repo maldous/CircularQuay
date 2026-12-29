@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Writable } from 'node:stream';
 import { mkdtemp, writeFile, mkdir, rm, symlink } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +17,15 @@ test('preview request syntax and reload filters reject ambiguous values without 
   for (const value of [null, 7, 'relative', '//outside', '/path\\file', '/path?secret', '/path#fragment', '/bad%z0']) assert.equal(requestURL(value), null);
   assert.equal(requestURL('/ui.js').pathname, '/ui.js'); for (const value of ['output/owned.js', 'README.md', 'own.JS']) assert.equal(reloadablePath(value), false); assert.equal(reloadablePath('local\\owned.json'), true); assert.throws(() => createPreview('unknown'), /preview plane/);
 });
+
+test('owned URL parsing refuses invalid or different authorities without a request', () => {
+  // URL can normalize an embedded tab before interpreting a leading slash.
+  // These are in-memory parser inputs; no hostname is contacted or resolved.
+  assert.equal(requestURL('/\t/[owned-asset]'), null);
+  assert.equal(requestURL('/\t/owned-preview.invalid'), null);
+  assert.equal(requestURL('/assets/owned%20preview.js').pathname, '/assets/owned%20preview.js');
+});
+
 test('actual preview request handler serves only selected plane bytes and fixed security headers, including compression grammar', async t => {
   const root = await owned(t); const bytes = Buffer.from('export const synthetic = "' + 'owned'.repeat(1000) + '";'); await writeFile(path.join(root, 'ui.js'), bytes); await writeFile(path.join(root, 'local/entry.js'), 'export {};');
   const local = createPreview('local', root), remote = createPreview('remote', root); t.after(() => { local.close(); remote.close(); });
@@ -105,7 +115,6 @@ test('identity and read-count component contracts reject malformed typed values 
 });
 
 test('concurrent owned encodes and nonbeneficial Brotli retain correct original representation', async t => {
-  const { createHash } = await import('node:crypto');
   const root = await owned(t);
   const compressible = Buffer.from('export const synthetic = "' + 'owned'.repeat(4096) + '";');
   await writeFile(path.join(root, 'ui.js'), compressible);
@@ -160,6 +169,37 @@ test('owned compression queue shares pending work and permits retry after reject
   assert.deepEqual(brotliDecompressSync(encoded), inputs[0]);
   assert.deepEqual(await encode(inputs[0]), encoded);
   assert.equal(pending.length, 5);
+});
+
+function ownedRepresentation(name, variableBytes) {
+  const content = createHash('shake256', { outputLength: variableBytes }).update(name).digest();
+  return Buffer.concat([content, Buffer.alloc(128 * 1024)]);
+}
+
+test('owned asset encoder enforces its encoded-byte cache budget without a server', async () => {
+  let calls = 0;
+  const encode = createAssetEncoder(async (bytes, options) => {
+    calls++;
+    return brotliCompressSync(bytes, options);
+  });
+  const budget = 2 * 1024 * 1024;
+  const first = ownedRepresentation('owned first', 1_100_000);
+  const second = ownedRepresentation('owned second', 1_100_000);
+  const firstEncoded = await encode(first);
+  const secondEncoded = await encode(second);
+  assert.ok(firstEncoded.length < budget && secondEncoded.length < budget);
+  assert.ok(firstEncoded.length + secondEncoded.length > budget);
+  assert.deepEqual(await encode(second), secondEncoded);
+  assert.equal(calls, 2);
+  assert.deepEqual(brotliDecompressSync(await encode(first)), first);
+  assert.equal(calls, 3);
+
+  const oversized = ownedRepresentation('owned oversized', budget + 64 * 1024);
+  const oversizedEncoded = await encode(oversized);
+  assert.ok(oversizedEncoded.length > budget && oversizedEncoded.length < oversized.length);
+  assert.deepEqual(brotliDecompressSync(oversizedEncoded), oversized);
+  assert.deepEqual(await encode(oversized), oversizedEncoded);
+  assert.equal(calls, 5);
 });
 
 test('owned precompressed help has the expected bytes and headers without a listener', async t => {

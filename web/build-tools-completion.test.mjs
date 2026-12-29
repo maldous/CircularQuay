@@ -36,6 +36,16 @@ test('syntax checker runs only fixed pinned-Node --check over owned source files
   assert.equal(await isHelpBuildEntry(new URL('./tools/build-help.mjs', import.meta.url)), true); assert.equal(await isCheckEntry(new URL('./check.mjs', import.meta.url)), true); assert.equal(await isCheckEntry(''), false); assert.equal(await isHelpBuildEntry(path.join(root, 'missing')), false); assert.equal(await isCheckEntry(path.join(root, 'ignored.txt')), false);
 });
 
+test('both build entry checks distinguish a missing path from a malformed one', async t => {
+  const root = await owned(t);
+  const missing = path.join(root, 'absent.mjs');
+  for (const isEntry of [isCheckEntry, isHelpBuildEntry]) {
+    assert.equal(await isEntry(''), false);
+    assert.equal(await isEntry(missing), false);
+    await assert.rejects(isEntry(missing + '\0'), { code: 'ERR_INVALID_ARG_VALUE' });
+  }
+});
+
 test('help check mode validates existing artifacts without publication or stale-file deletion', async t => {
   const { root } = await helpFixture(t);
   await buildHelp(root);
@@ -104,6 +114,11 @@ test('synthetic syntax reporting writes the original diagnostic and exit through
   assert.deepEqual(lines, []);
 
   assert.equal(reportFrontendCheck({ status: 0, stderr: '' }, io, output), 0);
+  assert.equal(output.exitCode, 3);
+  assert.deepEqual(stderr, ['owned diagnostic\n']);
+  // Also run the default success reporter after a failure. It must not
+  // clear the previous exit code or repeat a stale diagnostic.
+  assert.equal(reportFrontendCheck({ status: 0, stderr: '' }, {}, output), 0);
   assert.equal(output.exitCode, 3);
   assert.deepEqual(stderr, ['owned diagnostic\n']);
   assert.deepEqual(lines, ['All frontend JavaScript syntax checks passed. No bundler or install required.']);

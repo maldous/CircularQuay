@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { browser, Element } from './coverage-dom-fixture.test.mjs';
 import { start, brandMarkup } from './ui.js';
 import { model as localModel } from './local/model.js';
@@ -97,6 +98,9 @@ test('the audit preview filters restored records by outcome and its skip link re
   const collections = structuredClone(remoteModel.collections);
   const original = collections.audit.rows[0];
   collections.audit.rows = [original, { ...original, id: 'owned-denial', name: 'Owned refusal', outcome: 'denied' }];
+  const legacyUsage = { ...collections.usage.rows[0], id: 'owned-legacy-usage', name: 'Owned usage without a state' };
+  delete legacyUsage.status;
+  collections.usage.rows.push(legacyUsage);
   const saved = JSON.stringify({ collections });
   const x = fixture(t, 'remote', { hash: '#/operator/audit', stored: { [storageKey]: saved } });
   assert.equal(x.node('#table-content tbody').children.length, 2);
@@ -113,6 +117,16 @@ test('the audit preview filters restored records by outcome and its skip link re
   assert.equal(skip.defaultPrevented, true);
   assert.equal(x.document.activeElement, x.node('#main'));
   assert.equal(x.location.hash, '#/operator/audit');
+
+  x.change('#filter', 'denied');
+  x.route('account/usage');
+  assert.equal(x.node('#filter').value, '');
+  assert.equal(x.node('#table-content tbody').children.length, collections.usage.rows.length);
+  const legacy = [...x.node('#table-content tbody').children].find(row => row.textContent.includes(legacyUsage.name));
+  assert.equal(legacy.querySelector('.badge').textContent, '');
+  x.change('#filter', 'denied');
+  assert.equal(x.node('#table-content tbody').children.length, 1);
+  assert.match(x.node('#table-content tbody').textContent, /Access 0001/);
   assert.equal(x.data.get(storageKey), saved);
   assert.deepEqual(x.writes, []);
 });
@@ -308,6 +322,90 @@ test('actual local context and table filter controls preserve saved rows and cle
   x.change('#filter', '');
   assert.match(x.root.textContent, new RegExp(`${before.length} of ${before.length} records`));
   assert.deepEqual(x.observed.state.collections.environments.rows, before);
+});
+
+test('device locale choices and Automatic in workspace settings keep presentation and the workspace separate', async t => {
+  const entry = new URL('./ui.js?owned-settings-presentation', import.meta.url);
+  const presentation = new URL('./presentation.js?owned-settings-presentation', import.meta.url);
+  // Give this document its own presentation controller, with the original module code.
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === entry.href && specifier === './presentation.js') {
+        return nextResolve(presentation.href, context);
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  let startUI;
+  try {
+    ({ start: startUI } = await import(entry.href));
+  } finally {
+    hooks.deregister();
+  }
+
+  const x = fixture(t, 'local', { startUI, languages: ['ar-EG'], hash: '' });
+  assert.match(x.root.textContent, /Environment workbench/);
+  assert.equal(x.location.hash, '');
+  x.route('configuration');
+  x.route('settings');
+  const root = x.document.documentElement;
+  const key = 'cq.presentation.v1';
+  const initialSettings = structuredClone(x.observed.state.settings);
+  const initialPolicy = structuredClone(x.observed.state.policy);
+  const controls = (language, theme) => {
+    x.node('#settings-form [name="language"]').value = language;
+    x.node('#settings-form [name="theme"]').value = theme;
+    x.submit('#settings-form');
+  };
+  assert.deepEqual([root.lang, root.dir, root.dataset.theme], ['ar', 'rtl', 'system']);
+  assert.equal(x.root.lang, 'en');
+
+  controls('en', 'dark');
+  assert.deepEqual([root.lang, root.dir, root.dataset.theme], ['en', 'ltr', 'dark']);
+  assert.deepEqual(JSON.parse(x.data.get(key)), { version: 1, language: 'en', theme: 'dark' });
+  controls('', '');
+  assert.deepEqual([root.lang, root.dir, root.dataset.theme], ['ar', 'rtl', 'system']);
+  assert.deepEqual(JSON.parse(x.data.get(key)), { version: 1 });
+
+  const saved = x.saved();
+  assert.deepEqual(saved.settings, initialSettings);
+  assert.deepEqual(saved.policy, initialPolicy);
+  const draft = x.node('#settings-form [name="name"]');
+  draft.value = 'Unsaved visible label';
+  draft.focus();
+  x.window.navigator.languages = ['en-NZ'];
+  x.event(x.window, 'languagechange');
+  assert.deepEqual([root.lang, root.dir], ['en', 'ltr']);
+  assert.equal(x.document.activeElement, draft);
+  assert.equal(x.node('#settings-form [name="name"]'), draft);
+  assert.equal(draft.value, 'Unsaved visible label');
+  assert.deepEqual(x.saved(), saved);
+  assert.deepEqual(JSON.parse(x.data.get(key)), { version: 1 });
+});
+
+test('fleet table selection toggles only the displayed device count and checkboxes', t => {
+  const x = fixture(t);
+  const initial = structuredClone(x.observed.state);
+  x.route('fleet');
+  const status = () => x.node('#fleet-result').closest('.callout').textContent;
+  const toggle = (id, checked) => {
+    const box = x.node(`[data-select="${id}"]`);
+    box.checked = checked;
+    x.event(box, 'change');
+    assert.equal(x.node(`[data-select="${id}"]`).checked, checked);
+  };
+  assert.match(status(), /0 explicitly selected devices/);
+  toggle('device-1', true);
+  assert.match(status(), /1 explicitly selected devices/);
+  toggle('device-2', true);
+  assert.match(status(), /2 explicitly selected devices/);
+  toggle('device-1', false);
+  assert.match(status(), /1 explicitly selected devices/);
+  assert.equal(x.node('[data-select="device-2"]').checked, true);
+  toggle('device-2', false);
+  assert.match(status(), /0 explicitly selected devices/);
+  assert.deepEqual(x.observed.state, initial);
+  assert.deepEqual(x.writes, []);
 });
 
 test('remote surface picker changes presentation route only', t => {

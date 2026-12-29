@@ -72,6 +72,42 @@ test('stale/disposed catalog, search and article results cannot replace a newer 
   assert.equal(abandoned.querySelector('.help-page-link'), null); next.dispose();
 });
 
+test('shared Help loading keeps the standalone article and overlay links independent', async t => {
+  const x = browser(t);
+  const requests = [];
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  globalThis.fetch = publicHelpFetcher(requests, {
+    before: path => path.includes('article-') ? hold : Promise.resolve(),
+  });
+  const { mountHelp } = await load('help.js');
+  const page = x.document.querySelector('#app');
+  const overlay = x.document.createElement('section');
+  x.document.body.append(overlay);
+  const standalone = mountHelp(page, { topic: 'policy', standalone: true });
+  const embedded = mountHelp(overlay, { topic: 'policy' });
+  try {
+    await x.until(() => [page, overlay].every(root =>
+      root.querySelector('.help-article').textContent.includes('Loading article')));
+    await x.until(() => requests.some(row => row.path.includes('article-')));
+    release();
+    await x.until(() => [page, overlay].every(root => root.querySelector('.help-body')));
+    assert.equal(requests.filter(row => row.path.includes('article-')).length, 1);
+    assert.equal(page.querySelector('.help-page-link'), null);
+    assert.equal(overlay.querySelector('.help-page-link').getAttribute('href'), '/help.html#policy');
+    const original = page.querySelector('.help-article').innerHTML;
+    click(x, overlay.querySelector('[data-topic="start"]'));
+    await x.until(() => overlay.querySelector('.help-page-link')?.getAttribute('href') === '/help.html#start');
+    assert.equal(page.querySelector('.help-article').innerHTML, original);
+    assert.equal(x.document.activeElement, overlay.querySelector('.help-article'));
+    assert.deepEqual(x.writes, []);
+  } finally {
+    release();
+    standalone.dispose();
+    embedded.dispose();
+  }
+});
+
 test('a failed search index can be retried without sending the search text', async t => {
   const x = browser(t);
   const requests = [];
@@ -297,7 +333,17 @@ test('the local help launcher recovers from an unavailable module and restores f
 
 test('standalone help entry binds only validated topics and client-help adapter preserves static fetch options', async t => {
   const x = browser(t, { html: '<main id="help-page"></main>', hash: '#policy' }); const requests = []; globalThis.fetch = publicHelpFetcher(requests);
-  await load('help-page.js'); const root = x.document.querySelector('#help-page'); await x.until(() => !!root.querySelector('.help-body')); assert.equal(root.lang, 'en'); assert.equal(root.querySelector('.help-page-link'), null);
+  const { topicFromHash } = await load('help-page.js');
+  const root = x.document.querySelector('#help-page');
+  await x.until(() => !!root.querySelector('.help-body'));
+  assert.equal(root.lang, 'en');
+  assert.equal(root.querySelector('.help-page-link'), null);
+  for (const id of ['a', 'cli.config-1', 'a'.repeat(101)]) {
+    assert.equal(topicFromHash('#' + id), id);
+  }
+  for (const hash of ['', '#', '#/policy', '#Start', '#a%20b', '#' + 'a'.repeat(102)]) {
+    assert.equal(topicFromHash(hash), '');
+  }
   const articleRequests = requests.filter(row => row.path.includes('/article-')).length;
   x.location.hash = '#/policy';
   x.document.body.innerHTML = '<main id="help-page"></main>';
@@ -329,6 +375,19 @@ test('closing a Help code fence restores normal prose and the next code block re
   assert.equal(helpMarkdown(source),
     '<pre tabindex="0"><code>**&lt;first&gt;**</code></pre><p><strong>Between examples</strong></p>' +
     '<pre tabindex="0"><code>&lt;second&gt;&amp;</code></pre><p>After the examples.</p>');
+});
+
+test('a truncated sample cannot leave the next Help article in code mode', async t => {
+  browser(t);
+  const { helpMarkdown } = await load('help.js');
+  const fence = '`'.repeat(3);
+  const marker = '<pre tabindex="0"><code>';
+  const example = [fence, 'a & b', fence, 'Read **this** next.'].join('\n');
+  const truncated = [fence, 'a & b', fence, fence, '<unfinished>'].join('\n');
+  assert.equal(helpMarkdown(truncated),
+    marker + 'a &amp; b</code></pre>' + marker + '&lt;unfinished&gt;</code></pre>');
+  assert.equal(helpMarkdown(example), marker + 'a &amp; b</code></pre><p>Read <strong>this</strong> next.</p>');
+  assert.equal(helpMarkdown('## Overview'), '<h3>Overview</h3>');
 });
 
 test('remaining closed help contract discriminants reject malformed bounded records rather than accept inferred metadata', async () => {

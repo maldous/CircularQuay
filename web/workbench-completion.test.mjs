@@ -111,6 +111,8 @@ test('the skip link focuses the variable table and a group filter preserves decl
   assert.doesNotMatch(visible.textContent, /PERSONAL_FIXTURE/);
   x.action('select', '[data-id="engineering"]');
   x.input('required', false, 'change');
+  x.action('tab', '[data-tab="window"]');
+  x.action('tab', '[data-tab="value"]');
   assert.equal(x.select('input[name="required"]').checked, false);
   assert.deepEqual(x.state.workbench.rows, saved);
   x.action('discard');
@@ -136,6 +138,99 @@ test('the inheritance inspector distinguishes unresolved and locked values witho
   assert.equal(inspector.querySelector('.wb-effective code').textContent, '••••••••');
   assert.doesNotMatch(inspector.textContent, /SYNTHETIC_PARENT_VALUE/);
   assert.deepEqual(x.state.workbench.rows, before);
+});
+
+test('the restored workspace reports its save time and does not invent missing provenance', t => {
+  const savedAt = '2026-01-01T11:00:00.000Z';
+  const x = fixture(t, [row({ revision: undefined })], { savedAt });
+  const status = x.select('#wb-message');
+  assert.equal(status.getAttribute('role'), 'status');
+  assert.equal(status.textContent, `Saved locally ${savedAt}`);
+
+  x.action('tab', '[data-tab="inherit"]');
+  const inspector = x.select('.wb-inspector');
+  assert.equal(inspector.querySelector('.wb-effective code').textContent, '••••••••');
+  assert.match(inspector.textContent, /Inherited value: No scalar inherited/);
+  assert.equal(inspector.querySelectorAll('.wb-provenance dd').at(-1).textContent.trim(), '· local simulation');
+  assert.deepEqual(x.saves, []);
+});
+
+test('opening an empty context and returning restores the first visible saved row', t => {
+  const x = fixture(t, [row({ name: 'DEVELOPMENT_FIXTURE' })], { validated: true });
+  const before = copy(x.state.workbench.rows);
+  const switchTo = context => {
+    const select = x.select('#wb-context');
+    select.value = context;
+    x.event(select, 'change');
+  };
+
+  switchTo('staging');
+  assert.equal(x.select('.wb-inspector h2').textContent, 'No variable selected');
+  assert.equal(x.state.workbench.selected, undefined);
+
+  switchTo('development');
+  assert.equal(x.select('.wb-inspector h2').textContent, 'DEVELOPMENT_FIXTURE');
+  assert.equal(x.select('tr.selected .wb-variable').textContent, 'DEVELOPMENT_FIXTURE');
+  assert.equal(x.state.workbench.selected, 'owned-1');
+  assert.equal(x.state.workbench.validated, false);
+  assert.deepEqual(x.state.workbench.rows, before);
+  assert.deepEqual(x.saves.map(snapshot => snapshot.context), ['staging', 'development']);
+});
+
+test('Availability shows a DST gap and preserves the lock on a valid inherited window', t => {
+  const x = fixture(t, [
+    row({ start: '2026-03-08T02:30', end: '2026-03-08T04:00', zone: 'America/New_York' }),
+    row({ id: 'locked', name: 'LOCKED_WINDOW', origin: 'Organization locked', inherited: 'inherited-fixture', zone: 'Europe/London' }),
+  ]);
+  const showAvailability = () => x.action('tab', '[data-tab="window"]');
+
+  showAvailability();
+  assert.match(x.select('fieldset p.error').textContent, /does not exist.*DST gap/);
+  assert.equal(x.root.querySelector('.wb-window-utc'), null);
+
+  x.action('select', '[data-id="locked"]');
+  assert.equal(x.select('#wb-row-form fieldset').disabled, true);
+  showAvailability();
+  assert.equal(x.select('#wb-row-form fieldset').disabled, true);
+  assert.equal(x.select('select[name="zone"]').value, 'Europe/London');
+  assert.equal(x.select('.wb-window-utc').textContent, 'UTC: 2026-01-01T09:00 → 2026-01-01T17:00');
+  assert.deepEqual(x.saves, []);
+});
+
+test('starting with an empty variables collection selects the only demonstration row', t => {
+  const x = fixture(t);
+  delete x.state.workbench;
+  delete x.state.context;
+  x.state.collections.variables.rows = [];
+  workbench(x.root, x.state, { save: assert.fail, changed: assert.fail });
+
+  assert.equal(x.select('#wb-context').value, 'development');
+  assert.equal(x.select('#wb-grid tbody').children.length, 1);
+  assert.equal(x.select('tr.selected .wb-variable').textContent, 'SERVICE_REGION');
+  assert.equal(x.select('.wb-inspector h2').textContent, 'SERVICE_REGION');
+  assert.equal(x.select('#wb-grid .wb-masked').textContent, '— conflict —');
+});
+
+test('discarding a new row and deleting the last saved row each clear the inspector', t => {
+  const x = fixture(t);
+  const before = copy(x.state.workbench.rows);
+  x.action('add');
+  assert.equal(x.document.activeElement, x.select('input[name="name"]'));
+  x.select('[data-wb="delete"]').click();
+  assert.equal(x.select('#wb-dialog').hasAttribute('open'), false);
+  x.action('discard');
+  assert.equal(x.select('.wb-inspector h2').textContent, 'No variable selected');
+  assert.deepEqual(x.state.workbench.rows, before);
+  assert.deepEqual(x.saves, []);
+
+  x.action('select', '[data-id="owned-1"]');
+  x.action('delete');
+  assert.equal(x.select('#wb-dialog-title').textContent, 'Delete local variable?');
+  x.select('#wb-confirm input').checked = true;
+  x.event(x.select('#wb-confirm'), 'submit');
+  assert.equal(x.select('.wb-inspector h2').textContent, 'No variable selected');
+  assert.match(x.select('#wb-grid .empty').textContent, /No variables in this view/);
+  assert.deepEqual(x.saves.map(snapshot => snapshot.workbench.rows), [[]]);
 });
 
 test('every reachable validation denial preserves the prior complete generation and native policy', t => {
@@ -210,6 +305,22 @@ test('all malformed .env and backup imports reject atomically; valid imports pre
     const invalidBackup = copy(backup); change(invalidBackup); const rows = copy(x.state.workbench.rows); x.action('import'); x.select('#wb-env-text').value = JSON.stringify(invalidBackup); x.event(x.select('#wb-import'), 'submit'); assert.deepEqual(x.state.workbench.rows, rows); assert.ok(x.select('#wb-import-error').textContent); x.action('close');
   }
   backup.configuration.rows = [row({ name: 'RESTORED', zone: 'UTC', origin: 'Retained provenance' })]; backup.configuration.selected = 'missing'; x.action('import'); x.select('#wb-env-text').value = JSON.stringify(backup); x.event(x.select('#wb-import'), 'submit'); assert.equal(x.state.workbench.rows[0].name, 'RESTORED'); assert.deepEqual(x.state.policy, policy);
+});
+
+test('restoring an empty workspace clears the previous selection and keeps native policy separate', t => {
+  const x = fixture(t);
+  const policy = copy(x.state.policy);
+  const configuration = { ...x.state.workbench, rows: [], selected: 'missing' };
+  x.action('import');
+  x.select('#wb-env-text').value = JSON.stringify({ format: 'cq-workbench-demo-v1', configuration });
+  x.event(x.select('#wb-import'), 'submit');
+
+  assert.match(x.message(), /Workbench JSON restored locally/);
+  assert.equal(x.select('.wb-inspector h2').textContent, 'No variable selected');
+  assert.match(x.select('#wb-grid .empty').textContent, /No variables in this view/);
+  assert.equal(x.root.querySelector('#wb-grid tr.selected'), null);
+  assert.deepEqual(x.saves.map(snapshot => snapshot.workbench.rows), [[]]);
+  assert.deepEqual(x.state.policy, policy);
 });
 
 test('explicit local file/export controls have byte limits and preserve full-vs-env policy distinctions', async t => {
