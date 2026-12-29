@@ -148,7 +148,8 @@ test('overlapping requests share a failed load, then only the latest retry navig
   await x.until(() => x.location.href !== '/before');
   const first = x.document.getElementById('site-search-results').children[0];
   const target = x.location.href;
-  assert.match(target, /^\/(help|explore)#/);
+  // The retained catalog ranks the two superseded queries under sdk-python and sdk-ts.
+  assert.equal(target, '/help#policy');
   assert.equal(input.value, 'policy');
   assert.deepEqual(navigations, [target]);
   first.click();
