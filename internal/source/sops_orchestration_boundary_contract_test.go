@@ -65,17 +65,24 @@ func TestSOPSOrchestrationBoundaryContractSyntheticRunnerKeepsArgumentsAndInput(
 	calls := 0
 	run := func(ctx context.Context, executable string, arguments []string, input []byte, ageFile, tokenFile string, allowlist []string) ([]byte, error) {
 		calls++
-		if ctx.Err() != nil || executable != config.SOPS || !reflect.DeepEqual(arguments, sopsDecryptArgs()) {
-			t.Fatal("orchestration changed executable selection, context or fixed decrypt arguments")
-		}
-		if string(input) != sopsOrchestrationDocument || ageFile != "" || tokenFile != "" || len(allowlist) != 0 {
-			t.Fatal("orchestration changed admitted document or discovered credentials")
-		}
+		command := sopsCommand{executable: executable, arguments: arguments, input: input}
+		credentials := sopsCredentials{ageFile: ageFile, tokenFile: tokenFile, allowlist: allowlist}
+		assertSOPSOrchestrationRequest(t, ctx, config.SOPS, command, credentials)
 		return []byte(`{"KEY":"SYNTHETIC_VALUE"}`), nil
 	}
 	value, err := readSOPSWithRunner(context.Background(), config, model.Binding{Name: "KEY"}, run)
 	if err != nil || value.Data != "SYNTHETIC_VALUE" || value.Version != sopsVersion([]byte(sopsOrchestrationDocument)) || !value.AuditVerified || calls != 1 {
 		t.Fatalf("synthetic SOPS orchestration result changed: %#v, %v", value, err)
+	}
+}
+
+func assertSOPSOrchestrationRequest(t *testing.T, ctx context.Context, expectedExecutable string, command sopsCommand, credentials sopsCredentials) {
+	t.Helper()
+	if ctx.Err() != nil || command.executable != expectedExecutable || !reflect.DeepEqual(command.arguments, sopsDecryptArgs()) {
+		t.Fatal("orchestration changed executable selection, context or fixed decrypt arguments")
+	}
+	if string(command.input) != sopsOrchestrationDocument || credentials.ageFile != "" || credentials.tokenFile != "" || len(credentials.allowlist) != 0 {
+		t.Fatal("orchestration changed admitted document or discovered credentials")
 	}
 }
 
