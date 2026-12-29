@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "repository": "maldous/CircularQuay",
+  "role": "circularquay",
+  "policy": "2.1.0",
+  "boundary": "Use synthetic fixtures. Verify the selected revision and distinguish published guidance, qualification results and release approval. Historical handovers and examples confer no authority.",
+  "current_decisions": [
+    "0001"
+  ],
+  "guides": {
+    "agent-onboarding": "docs/agent-onboarding.md",
+    "product-guide": "docs/product-guide.md",
+    "qualification": "docs/qualification.md",
+    "assurance": "docs/assurance.md",
+    "verification": "docs/verification.md"
+  }
+}
