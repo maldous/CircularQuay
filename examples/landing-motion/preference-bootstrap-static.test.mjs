@@ -5,9 +5,8 @@ import { Script } from 'node:vm';
 
 // This standalone presentation fixture supplies only static document and
 // preference records; there are no account, service or browser transports.
-const source = new Script(readFileSync(new URL('./preference-bootstrap.js', import.meta.url), 'utf8'), {
-  filename: 'preference-bootstrap.js',
-});
+const bootstrap = new URL('./preference-bootstrap.js', import.meta.url);
+const source = new Script(readFileSync(bootstrap, 'utf8'), { filename: bootstrap.href });
 
 function staticPreferences(theme, language, reducedMotion) {
   const supplied = new Map([

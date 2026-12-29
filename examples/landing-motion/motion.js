@@ -233,6 +233,18 @@ function scheduleStoryReservation() {
   reservationFrame = requestAnimationFrame(() => { reservationFrame = 0; reserveStoryHeight(); });
 }
 
+function invalidateStoryReservation() {
+  storyReservationKey = '';
+  scheduleStoryReservation();
+}
+
+export function watchStoryFonts(fonts, onLoadingDone) {
+  if (!fonts) return undefined;
+  const ready = fonts.ready;
+  fonts.addEventListener('loadingdone', onLoadingDone);
+  return ready;
+}
+
 function updateWordReveals(activeIndex, progress, complete) {
   storyWords.forEach((group, index) => group.words.forEach(word => {
     const characters = complete || index < activeIndex ? group.length : index === activeIndex ? progress * group.length : 0;
@@ -417,7 +429,7 @@ initialiseRoutes();
 preparingSession = true;
 async function prepareFirstScene() {
   journey?.setAttribute('aria-busy', 'true');
-  await document.fonts?.ready;
+  await watchStoryFonts(document.fonts, invalidateStoryReservation);
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const firstSession = isReducedMotion() ? staticScenario(variantPools()) : nextScenario();
   session = firstSession;
@@ -440,8 +452,7 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape' && !e
 document.addEventListener('visibilitychange', updateFrame);
 window.addEventListener('appearance:reduced-motion', () => { if (root.dataset.layoutReady !== 'true') return; if (isReducedMotion()) { const staticSession = staticScenario(variantPools()); void preload(staticSession.selection).then(ready => { if (ready) { beginSession(staticSession, true); paintSession(); } updateFrame(); }).catch(() => updateFrame()); } else updateFrame(); });
 window.addEventListener('resize', scheduleStoryReservation, { passive: true });
-window.addEventListener('localechange', () => { storyReservationKey = ''; scheduleStoryReservation(); });
-document.fonts?.addEventListener('loadingdone', () => { storyReservationKey = ''; scheduleStoryReservation(); });
+window.addEventListener('localechange', invalidateStoryReservation);
 const resizeObserver = new ResizeObserver(() => { geometryDirty = true; if (!motionEnabled()) refreshGeometry(); });
 if (ecosystem) resizeObserver.observe(ecosystem);
 if ('IntersectionObserver' in window) new IntersectionObserver(entries => { inView = entries[0].isIntersecting; updateFrame(); }, { threshold: .15 }).observe(journey); else inView = true;

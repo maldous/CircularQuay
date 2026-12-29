@@ -76,6 +76,28 @@ test('a layout resize updates the motion paths while playback stays offscreen', 
   assert.equal(view.frames.size, 0);
 });
 
+test('the motion font watcher waits for the available font set and refreshes only on completion', async t => {
+  const { view, motion } = await motionFixture(t, 'fonts');
+  const fonts = new EventTarget();
+  const readiness = Promise.withResolvers();
+  fonts.ready = readiness.promise;
+  view.beforeRestore(() => readiness.resolve(fonts));
+  const refreshes = [];
+  const refresh = event => refreshes.push(event.type);
+
+  assert.equal(motion.watchStoryFonts(undefined, refresh), undefined);
+  const ready = motion.watchStoryFonts(fonts, refresh);
+  assert.equal(ready, readiness.promise);
+  fonts.dispatchEvent(new Event('loading'));
+  fonts.dispatchEvent(new Event('loadingerror'));
+  assert.deepEqual(refreshes, []);
+
+  readiness.resolve(fonts);
+  assert.equal(await ready, fonts);
+  fonts.dispatchEvent(new Event('loadingdone'));
+  assert.deepEqual(refreshes, ['loadingdone']);
+});
+
 test('already-loaded incoming story icons finish the handoff before playback resumes', async t => {
   const { view, root } = await motionFixture(t, 'cached-icons');
   const story = view.document.querySelector('#session-story');
