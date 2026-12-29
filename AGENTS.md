@@ -4,6 +4,11 @@ Read [agent orientation](docs/agent-onboarding.md),
 [contribution rules](CONTRIBUTING.md) and [security policy](SECURITY.md) before editing. Verify the execution host,
 repository root, remote, branch, HEAD and dirty tree; preserve existing work.
 
+Start with the [instruction index](docs/agents/index.md) for applicable guides
+and accepted decisions. Apply branch and release rules from [the Gitflow
+procedure](CONTRIBUTING.md#gitflow) and [release guide](RELEASE.md).
+Use dated handovers only as historical evidence and confirm the current assignment with the source owner.
+
 Use [the product guide](docs/product-guide.md) and
 [implementation plan](docs/implementation-plan.md) for the complete v1 North
 Star. Use source/help for executable capabilities and
