@@ -76,6 +76,11 @@ function initialise() {
     status.textContent = results.length ? `${results.length} suggestions available.` : 'No matching guides or documentation.';
   };
   const search = async () => {
+    // Reopening suggestions supersedes a previous Tab completion.
+    clearTimeout(timer);
+    completed = null;
+    tabCompletion = false;
+    results = [];
     const query = input.value.trim(); const current = ++request;
     if (!query) { results = []; status.textContent = ''; close(); return; }
     status.textContent = 'Searching locally…';

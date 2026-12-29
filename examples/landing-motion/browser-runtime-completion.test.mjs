@@ -184,3 +184,30 @@ test('header initial search keyboard and submit navigate to actual matching sugg
   assert.equal(popup.hidden, true);
   assert.ok(requests.every(row => !row.path.includes('policy') && !row.path.includes('TypeScript')));
 });
+
+test('reopening a completed search sends Enter to the newly selected row', async t => {
+  const x = browser(t, { html: searchMarkup });
+  globalThis.fetch = publicHelpFetcher([]);
+  await load('header-search.js');
+  const input = x.document.querySelector('#site-search');
+  const list = x.document.querySelector('#site-search-results');
+  input.value = 'policy';
+  x.event(input, 'input');
+  await x.advance(100);
+  await suggestions(x);
+  x.event(input, 'keydown', { key: 'Tab' });
+  x.event(input, 'keydown', { key: 'Enter' });
+  const first = x.location.href;
+  assert.match(first, /^\/(help|explore)#/);
+  x.event(input, 'keydown', { key: 'ArrowDown' });
+  await suggestions(x);
+  assert.ok(list.children.length > 1);
+  x.event(input, 'keydown', { key: 'ArrowDown' });
+  assert.equal(list.children[1].getAttribute('aria-selected'), 'true');
+  x.event(input, 'keydown', { key: 'Enter' });
+  const second = x.location.href;
+  assert.notEqual(second, first);
+  x.location.href = '/reset';
+  list.children[1].click();
+  assert.equal(x.location.href, second);
+});
