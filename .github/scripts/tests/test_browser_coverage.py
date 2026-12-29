@@ -116,6 +116,13 @@ def fixture(hit=1):
 
 
 class GrammarContracts(unittest.TestCase):
+    def test_source_geometry_splits_only_lf_and_counts_utf16_units(self):
+        self.assertEqual(P.source_geometry('a\r\n😀\u2028\n\nlast'),
+                         ([0, 3, 7, 8], [1, 6, 7, 12], 12))
+        self.assertEqual(P.source_geometry('x\n'), ([0], [1], 2))
+        with self.assertRaises(P.InvalidEvidence):
+            P.source_geometry('')
+
     def test_strict_json_rejects_duplicate_nonfinite_invalid_utf8_and_deep_data(self):
         self.assertEqual(P.strict_json(b'{"public":1}'), {'public': 1})
         for data in (b'{"a":1,"a":2}', b'NaN', b'Infinity', b'\xff', b'{', b'[' * 1200):

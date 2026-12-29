@@ -24,7 +24,7 @@ func activateNative(ctx context.Context, target model.Target) error {
 	return activateNativeWith(ctx, target, mgr.Connect, (*mgr.Mgr).OpenService, (*mgr.Mgr).Disconnect, (*mgr.Service).Close, restartService[*mgr.Service])
 }
 
-func activateNativeWith[M any, S windowsService](ctx context.Context, target model.Target, connect func() (M, error), open func(M, string) (S, error), disconnect func(M) error, close func(S) error, restart func(context.Context, S) error) error {
+func activateNativeWith[M any, S windowsService](ctx context.Context, target model.Target, connect func() (M, error), open func(M, string) (S, error), disconnect func(M) error, closeService func(S) error, restart func(context.Context, S) error) error {
 	if target.Activation != "restart" {
 		return fault.New(fault.Unsupported, "SCM reload is service specific")
 	}
@@ -37,7 +37,7 @@ func activateNativeWith[M any, S windowsService](ctx context.Context, target mod
 	if err != nil {
 		return fault.New(fault.Apply, "open declared service")
 	}
-	defer close(s)
+	defer closeService(s)
 	return restart(ctx, s)
 }
 

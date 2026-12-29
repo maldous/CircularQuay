@@ -151,7 +151,7 @@ func TestResidualIOContractPostCopyRecheckRejectsOnlyOwnedCopyDrift(t *testing.T
 	helper := VerifiedHelper{ID: sshKeygenHelperID, Path: path, SHA256: digest(original)}
 	tools := newQualifiedTools(VerifiedToolManifest{Helpers: []VerifiedHelper{helper}}, nil)
 	calls := 0
-	copy := func(binary helperBinary, target string) error {
+	copyWithDrift := func(binary helperBinary, target string) error {
 		calls++
 		if !reflect.DeepEqual(binary, helper.binary()) || target != filepath.Join(output, canonicalToolName(helper.ID)) {
 			t.Fatal("helper copy escaped its explicit binding")
@@ -161,7 +161,7 @@ func TestResidualIOContractPostCopyRecheckRejectsOnlyOwnedCopyDrift(t *testing.T
 		}
 		return os.WriteFile(target, []byte("changed owned copy"), 0700)
 	}
-	if err := tools.copyNativeHelpersWithCopy(output, copy); !errors.Is(err, os.ErrPermission) || calls != 1 || tools.helpersMatch() {
+	if err := tools.copyNativeHelpersWithCopy(output, copyWithDrift); !errors.Is(err, os.ErrPermission) || calls != 1 || tools.helpersMatch() {
 		t.Fatal("post-copy identity drift became an admitted native helper")
 	}
 	toolExecutionBoundaryBytes(t, path, original)

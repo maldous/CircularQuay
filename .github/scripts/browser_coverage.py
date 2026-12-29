@@ -286,7 +286,10 @@ def source_geometry(text):
     require('node:coverage' not in text)  # no silently ignored source lines
     starts, ends, offset = [], [], 0
     # Node24 splits ONLY on LF, not all Unicode line separators.
-    pieces = re.findall(r'[^\n]*\n|[^\n]+$', text)
+    lines = text.split('\n')
+    pieces = [line + '\n' for line in lines[:-1]]
+    if lines[-1]:
+        pieces.append(lines[-1])
     for line in pieces:
         starts.append(offset)
         units = len(line.encode('utf-16-le')) // 2
