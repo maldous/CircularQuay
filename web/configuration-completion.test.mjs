@@ -735,3 +735,93 @@ test('a duplicate display-label entry keeps the dialog and draft available for c
   assert.equal(x.saves(), 0);
   assert.deepEqual(x.exports, []);
 });
+
+test('deleting a middle display row preserves pending input on both surviving rows through undo', async t => {
+  const policy = { sources: { widths: [10, 20, 30], caption: 'Keep this label' } };
+  const schema = { properties: { sources: { type: 'object', properties: {
+    widths: { type: 'array', items: { type: 'number' } }, caption: { type: 'string' },
+  } } } };
+  const x = await editor(t, policy, schema);
+  const path = '/sources/widths';
+  const width = index => `input[data-pointer="${path}/${index}"]`;
+  const displayedWidths = () => x.root.querySelectorAll('input[data-type="number"]').map(input => input.value);
+  for (const [index, text] of ['1e', '2.', '-'].entries()) {
+    x.input(width(index), text);
+  }
+
+  await x.action('remove', { pointer: `${path}/1` });
+  assert.deepEqual(displayedWidths(), ['1e', '-']);
+  assert.deepEqual(x.proposal().sources.widths, [10, 30]);
+  assert.equal(x.root.querySelector(width(2)), null);
+  assert.match(x.root.querySelector('section[aria-label="Validation findings"]').textContent, /2 validation finding/);
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/caption"]').value, 'Keep this label');
+
+  await x.action('undo-remove');
+  assert.deepEqual(displayedWidths(), ['1e', '2.', '-']);
+  assert.deepEqual(x.proposal(), policy);
+  assert.match(x.root.querySelector('section[aria-label="Validation findings"]').textContent, /3 validation finding/);
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('explicitly replacing null labels honors declared list choices and preserves editable legacy fields', async t => {
+  const policy = { sources: { display: { fixed: [null], free: [null], legacyLabel: null, caption: 'Unchanged' } } };
+  const schema = { properties: { sources: { type: 'object', properties: { display: { type: 'object', properties: {
+    fixed: { type: 'array', items: { enum: ['Compact', 'Spacious'] } },
+    free: { type: 'array' }, caption: { type: 'string' },
+  } } } } } };
+  const x = await editor(t, policy, schema);
+  const fixed = '/sources/display/fixed/0';
+  const free = '/sources/display/free/0';
+  const legacy = '/sources/display/legacyLabel';
+  assert.equal(x.root.querySelectorAll('button[data-cfg="replace-null"]').length, 3);
+  assert.deepEqual(x.proposal(), policy);
+
+  await x.action('replace-null', { pointer: fixed });
+  const choice = x.root.querySelector(`select[data-pointer="${fixed}"]`);
+  assert.equal(choice.getAttribute('aria-label'), fixed);
+  assert.deepEqual(choice.options.map(option => option.value), ['Compact', 'Spacious']);
+  assert.equal(choice.value, 'Compact');
+  assert.equal(x.proposal().sources.display.free[0], null);
+  await x.action('replace-null', { pointer: free });
+  const editable = x.root.querySelector(`input[data-pointer="${free}"]`);
+  assert.equal(editable.getAttribute('data-type'), 'string');
+  assert.equal(editable.value, '');
+  assert.equal(x.proposal().sources.display.legacyLabel, null);
+
+  await x.action('replace-null', { pointer: legacy });
+  const legacyControl = x.root.querySelector(`input[data-pointer="${legacy}"]`);
+  assert.equal(legacyControl.getAttribute('aria-label'), legacy);
+  assert.equal(legacyControl.value, '');
+  x.input(`input[data-pointer="${legacy}"]`, 'Retained title');
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/display/caption"]').value, 'Unchanged');
+  assert.deepEqual(x.proposal().sources.display, { fixed: ['Compact'], free: [''], legacyLabel: 'Retained title', caption: 'Unchanged' });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('an optional section without schema metadata stays absent until explicitly added to the proposal', async t => {
+  const policy = { version: 1 };
+  const schema = { properties: { version: { type: 'integer' }, updates: { type: 'object', properties: { summary: { type: 'string' } } } } };
+  const x = await editor(t, policy, schema);
+  assert.match(x.root.querySelector('.cfg-absent').textContent, /Rendering does not insert it/);
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.changed, []);
+
+  await x.action('add-root', { section: 'sources' });
+  const control = x.root.querySelector('input[data-pointer="/sources"]');
+  assert.equal(control.getAttribute('aria-label'), '/sources');
+  assert.equal(control.getAttribute('data-type'), 'string');
+  assert.equal(control.value, '');
+  assert.equal(x.root.querySelector('.cfg-absent'), null);
+  assert.deepEqual(x.proposal(), { version: 1, sources: '' });
+
+  await x.action('section', { section: 'updates' });
+  assert.match(x.root.querySelector('.cfg-absent').textContent, /Rendering does not insert it/);
+  await x.action('add-root', { section: 'updates' });
+  assert.match(x.root.querySelector('details[data-path="/updates"] summary').textContent, /0 set fields/);
+  assert.ok(x.root.querySelector('select[data-add-select="/updates"] option[value="summary"]'));
+  assert.deepEqual(x.proposal(), { version: 1, sources: '', updates: {} });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});

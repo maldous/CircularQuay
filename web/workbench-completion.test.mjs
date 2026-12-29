@@ -7,12 +7,12 @@ import { model } from './local/model.js';
 const copy = value => structuredClone(value);
 const row = (extra = {}) => ({ id: 'owned-1', name: 'OWNED_VALUE', value: 'synthetic-only', kind: 'Literal', provider: 'Local .env', resource: '', environment: 'development', group: 'Personal', profile: 'personal-local / age-local-v1', mode: 'local', custody: 'Local age', start: '2026-01-01T09:00', end: '2026-01-01T17:00', zone: 'UTC', origin: 'User override', inherited: '', override: true, required: true, resolution: 'none', revision: 'fixture-r1', ...extra });
 
-function fixture(t, rows = [row()], extra = {}) {
+function fixture(t, rows = [row()], extra = {}, renderWorkbench = workbench) {
   const env = browser(t, { hash: '#/workbench' }); const root = env.document.querySelector('#app');
   const state = { settings: copy(model.settings), collections: copy(model.collections), policy: copy(model.policy), context: 'development', workbench: { rows: copy(rows), selected: rows[0]?.id, context: 'development', group: 'All groups', log: [], generation: 3, savedAt: '', validated: false, fault: 'none', evaluation: '2026-01-01T10:00', ...extra } };
   const saves = []; const changes = []; const exports = [];
   const hooks = { save() { saves.push(copy(state)); }, changed(value) { changes.push(value); }, exportJSON(value, name) { exports.push({ value: copy(value), name }); } };
-  workbench(root, state, hooks);
+  renderWorkbench(root, state, hooks);
   const select = selector => { const node = root.querySelector(selector); assert.ok(node, `actual rendered ${selector}`); return node; };
   const action = (name, more = '') => name === 'row-save' ? env.event(select('#wb-row-form'), 'submit') : env.event(select(`[data-wb="${name}"]${more}`), 'click', { bubbles: true });
   const input = (name, value, type = 'input') => { const node = select(`[name="${name}"]`); node.type === 'checkbox' ? node.checked = value : node.value = value; env.event(node, type, { bubbles: true }); };
@@ -194,6 +194,33 @@ test('Availability shows a DST gap and preserves the lock on a valid inherited w
   assert.equal(x.select('#wb-row-form fieldset').disabled, true);
   assert.equal(x.select('select[name="zone"]').value, 'Europe/London');
   assert.equal(x.select('.wb-window-utc').textContent, 'UTC: 2026-01-01T09:00 → 2026-01-01T17:00');
+  assert.deepEqual(x.saves, []);
+});
+
+test('Availability can switch between UTC and Tokyo without Intl time-zone enumeration', async t => {
+  const enumeration = Object.getOwnPropertyDescriptor(Intl, 'supportedValuesOf');
+  let legacyWorkbench;
+  try {
+    delete Intl.supportedValuesOf;
+    ({ workbench: legacyWorkbench } = await import('./local/workbench.js?without-time-zone-enumeration'));
+  } finally {
+    if (enumeration) Object.defineProperty(Intl, 'supportedValuesOf', enumeration);
+  }
+
+  const x = fixture(t, [row()], {}, legacyWorkbench);
+  const savedRows = copy(x.state.workbench.rows);
+  x.action('tab', '[data-tab="window"]');
+  const zone = () => x.select('select[name="zone"]');
+  assert.deepEqual(zone().options.map(option => option.value), [
+    'UTC', 'Australia/Melbourne', 'America/Los_Angeles', 'Europe/London', 'Asia/Tokyo',
+  ]);
+  assert.equal(zone().value, 'UTC');
+  assert.equal(x.select('.wb-window-utc').textContent, 'UTC: 2026-01-01T09:00 → 2026-01-01T17:00');
+
+  x.input('zone', 'Asia/Tokyo', 'change');
+  assert.equal(zone().value, 'Asia/Tokyo');
+  assert.equal(x.select('.wb-window-utc').textContent, 'UTC: 2026-01-01T00:00 → 2026-01-01T08:00');
+  assert.deepEqual(x.state.workbench.rows, savedRows);
   assert.deepEqual(x.saves, []);
 });
 

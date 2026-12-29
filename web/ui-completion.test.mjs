@@ -270,6 +270,49 @@ test('native-policy JSON validation covers every refusal without replacing accep
   x.action('discard-policy'); x.sources[0].onmessage(); assert.equal(x.location.reloads, 1);
 });
 
+test('preliminary preview checks distinguish omitted local sections from a composition draft', t => {
+  const x = fixture(t);
+  const saved = structuredClone(x.observed.state.policy);
+  let requests = 0;
+  globalThis.fetch = async () => {
+    requests++;
+    throw new Error('A preliminary browser check must remain offline.');
+  };
+  x.route('policy');
+  const textarea = x.node('#policy-json');
+  const check = (document, status, message) => {
+    const text = JSON.stringify(document);
+    x.change('#policy-json', text, 'input');
+    x.action('validate-policy');
+    const result = x.node('#policy-result');
+    assert.equal(result.classList.contains(status), true);
+    assert.match(result.textContent, message);
+    assert.equal(x.node('#policy-json'), textarea);
+    assert.equal(textarea.value, text);
+    assert.deepEqual(x.observed.state.policy, saved);
+  };
+  const workload = {
+    mode: 'offline',
+    bindings: [{ name: 'OWNED_SAMPLE', source: 'owned__fixture', field: 'message' }],
+  };
+  const composition = {
+    conflicts: 'reject',
+    includes: [{
+      id: 'owned', namespace: 'owned', sha256: 'a'.repeat(64), file: './owned-policy.json',
+      base_directory: '.', visibility: 'local',
+    }],
+  };
+  const localSections = /Sources and workloads must be non-empty without composition/;
+  check({ version: 1, workloads: { sample: workload } }, 'error', localSections);
+  check({ version: 1, sources: saved.sources }, 'error', localSections);
+  check({ version: 1, composition }, 'success', /Preliminary JSON\/root\/binding checks passed/);
+  check({ version: 1, composition, workloads: { sample: workload } }, 'success', /Full native schema, composition/);
+  check({ version: 1, sources: saved.sources, workloads: { sample: workload } }, 'error', /missing source owned__fixture/);
+  check(saved, 'success', /Preliminary JSON\/root\/binding checks passed/);
+  assert.equal(requests, 0);
+  assert.deepEqual(x.writes, []);
+});
+
 test('native policy file reads cannot replace a newer edit or update a different route', async t => {
   const x = fixture(t);
   const original = structuredClone(x.observed.state.policy);
