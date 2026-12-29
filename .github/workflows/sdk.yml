@@ -819,7 +819,8 @@ jobs:
           retention-days: 7
 
   sdk-qualification:
-    name: SDK qualification
+    # A skipped feature witness must never emit the protected check name.
+    name: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/') && 'Full SDK matrix (pull requests and integration branches)' || 'SDK qualification' }}
     needs: [go-dependency-lock, go, typescript, python-static-security, python]
     if: ${{ always() && (github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/')) }}
     runs-on: ubuntu-24.04
