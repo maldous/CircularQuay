@@ -52,7 +52,8 @@ test('shared headers retain a permitted text combobox and unique popup reference
     assert.match(header, /<label\b[^>]*\sfor="site-search"[^>]*>[^<]+<\/label>/, page);
     assert.match(header, /<form\b[^>]*\srole="search"[^>]*>/, page);
     assert.match(header, /<div\b[^>]*\sid="site-search-popup"[^>]*\shidden(?:\s|>)/, page);
-    assert.match(header, /<ul\b[^>]*\sid="site-search-results"[^>]*\srole="listbox"[^>]*>/, page);
+    assert.match(input, /\saria-haspopup="grid"/, page);
+    assert.match(header, /<div\b[^>]*\sid="site-search-results"[^>]*\srole="grid"[^>]*\saria-readonly="true"[^>]*>/, page);
     for (const id of ['site-search', 'site-search-popup', 'site-search-results', 'site-search-status', 'site-search-hint']) {
       assert.equal([...html.matchAll(new RegExp(`\\sid="${id}"`, 'g'))].length, 1, `${page} has one ${id}`);
     }

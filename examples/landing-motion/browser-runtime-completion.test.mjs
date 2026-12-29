@@ -65,7 +65,7 @@ test('actual site bootstrap and compact explore entry are page-local and dispose
   x.document.body.classList.add('login-page'); const authSite = await load('site-services.js'); assert.equal(authSite.browserServices.status().surface, SURFACES.AUTH_PAGE); x.document.querySelector('[data-explore-menu]').remove(); await load('landing-explore.js'); assert.equal(x.sources.length, 0);
 });
 
-const searchMarkup = '<form class="header-search"><input id="site-search"><button type="submit" disabled></button><div id="site-search-popup" hidden><ul id="site-search-results"></ul><p id="site-search-status"></p></div></form>';
+const searchMarkup = '<form class="header-search"><input id="site-search"><button type="submit" disabled></button><div id="site-search-popup" hidden><div id="site-search-results" role="grid"></div><p id="site-search-status"></p></div></form>';
 async function suggestions(x) { await x.until(() => /suggestions available|No matching/.test(x.document.querySelector('#site-search-status').textContent)); }
 test('real header search handles keyboard completion, navigation, debounce and outside dismissal without query transport', async t => {
   const x = browser(t, { html: searchMarkup }); const requests = []; globalThis.fetch = publicHelpFetcher(requests); await load('header-search.js'); const input = x.document.querySelector('#site-search'); const form = x.document.querySelector('form'); const popup = x.document.querySelector('#site-search-popup'); const list = x.document.querySelector('#site-search-results');
@@ -140,6 +140,11 @@ test('header initial search keyboard and submit navigate to actual matching sugg
   await suggestions(x);
   assert.ok(list.children.length > 1);
   assert.equal(input.getAttribute('aria-activedescendant'), 'site-search-option-' + (list.children.length - 1));
+  const selected = list.children[list.children.length - 1];
+  assert.equal(selected.getAttribute('role'), 'row');
+  assert.equal(selected.getAttribute('aria-selected'), 'true');
+  assert.equal(selected.children[0].getAttribute('role'), 'gridcell');
+  assert.equal(list.children[0].getAttribute('aria-selected'), 'false');
   const shiftTab = x.event(input, 'keydown', { key: 'Tab', shiftKey: true });
   assert.ok(!shiftTab.defaultPrevented);
   assert.equal(popup.hidden, false);

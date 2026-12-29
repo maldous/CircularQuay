@@ -52,11 +52,19 @@ function initialise() {
   };
   const render = () => {
     list.replaceChildren(...results.map((item, index) => {
-      const option = document.createElement('li'); option.id = `site-search-option-${index}`; option.setAttribute('role', 'option'); option.dataset.index = String(index);
+      // Each rich result is one selectable row. Focus stays in the editable input.
+      const row = document.createElement('div');
+      row.id = `site-search-option-${index}`;
+      row.setAttribute('role', 'row');
+      row.dataset.index = String(index);
+      const cell = document.createElement('div');
+      cell.setAttribute('role', 'gridcell');
       const title = document.createElement('strong'); title.textContent = item.title;
       const label = document.createElement('span'); label.className = 'search-result-label'; label.textContent = item.label;
       const summary = document.createElement('small'); summary.textContent = item.summary;
-      option.append(title, label, summary); return option;
+      cell.append(title, label, summary);
+      row.append(cell);
+      return row;
     }));
     popup.hidden = false; input.setAttribute('aria-expanded', 'true'); setActive(results.length ? 0 : -1);
     status.textContent = results.length ? `${results.length} suggestions available.` : 'No matching guides or documentation.';

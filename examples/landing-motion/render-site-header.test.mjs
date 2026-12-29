@@ -8,78 +8,78 @@ import {
   MAX_SITE_TEMPLATE_BYTES, MAX_SITE_HEADER_BYTES,
 } from './render-site-header.mjs';
 
-// Complete delivered-page and exact non-header byte pins from the pre-extraction
-// 913d2d05 source tree. These are not hashes of a newly generated expectation.
+// Non-header pins retain the pre-extraction 913d2d05 bytes. Full-page pins
+// apply only the search grid markup changes to independently verified pages.
 const pageBaselines = [
   {
-    file: 'index.html', bytes: 16148,
-    sha256: '9e7a7d012f64db3df313b53aeee1a9879c761d833c32083162ea294dacc6c24f',
+    file: 'index.html', bytes: 16189,
+    sha256: 'e19309acb74948f8a8a194224b6fd9dd1d579f6628c6f50c37d443e7a3bb66ca',
     prefixBytes: 1673, prefixSha256: 'c601df75d9203791ed329793931e44994d9b83a0b93a3226ce0f2e54cc7e092d',
     suffixBytes: 11650, suffixSha256: '550c7c988d225724f2b860b59361fbdcda7259ffa47a0115b7ea8a5eed481885',
   },
   {
-    file: 'about.html', bytes: 4681,
-    sha256: '7bd59a3c9c3fddf142848e3042add97f22ddd1d9c2b5c818ca931cb05716faed',
+    file: 'about.html', bytes: 4722,
+    sha256: '96f2f2c7cc9afa134079487fbb9f18de996fd5476abcf154badc98b9b337d5e5',
     prefixBytes: 908, prefixSha256: '5c525ea0a8e660513cbd658840f30db17c718778bbd696ba2341f162357c1035',
     suffixBytes: 952, suffixSha256: '4a53e48bfa41ed96ffc613274de4bf583bdb116e2b8627ace62fbf696470c263',
   },
   {
-    file: 'accessibility.html', bytes: 4658,
-    sha256: '069e6498034d5bd0c66f5b8d5e616214526f043e7b6cdb072249a0dadb922f9b',
+    file: 'accessibility.html', bytes: 4699,
+    sha256: '789a2ae2c0f94286920a3a4f3e108af70f940605bfcafd5f390812047272d65d',
     prefixBytes: 898, prefixSha256: 'a7cde441f1c91f1f49ff6dd7a157ad15d18d274457e4ee6daa23471e97335419',
     suffixBytes: 939, suffixSha256: '054e9183317baf272365bbb8bc2c4a815fb6fd8a5ac3f2dfe1e1e4a74ae457bd',
   },
   {
-    file: 'contact.html', bytes: 4634,
-    sha256: 'ff615c628015e5171e07551b8de73c662251587dfdb6c669000b344f80291f90',
+    file: 'contact.html', bytes: 4675,
+    sha256: 'd12b870c63d8712dfc1270b9fcac8e7151ead8ba77a8c520a1e6179301684776',
     prefixBytes: 886, prefixSha256: 'a133faf1039f180a8d6403101ce757939bba6066e460b27f4037e8f7543bce4f',
     suffixBytes: 927, suffixSha256: '15cccb11bc3a4a4f59652e39184f255871b6132330881db72eb323131e0bf10e',
   },
   {
-    file: 'cookies.html', bytes: 4633,
-    sha256: '03b5899823c87ec5244e505959ac31ec54067a63348ec3b4999004b5a1e4595a',
+    file: 'cookies.html', bytes: 4674,
+    sha256: '3576420b762ff3f168a67b6636c679530bb010ed53d6895112d6c9919b3baccb',
     prefixBytes: 886, prefixSha256: 'ae8f3c3484b595bec7ae7633ff8fa0f550f437661464c6a14c837d5f507e2bd2',
     suffixBytes: 926, suffixSha256: 'f77a98b4fa6fc1d30d21918333eb4c9c1a2272100ba1e5b28a4fa4188bf20ea7',
   },
   {
-    file: 'privacy.html', bytes: 4649,
-    sha256: 'd5e896e39a84b6ecafb9bfbaa79f6e28fa1bfff6ff0b660ab8bfcb1e934e9315',
+    file: 'privacy.html', bytes: 4690,
+    sha256: '5d78779f403632a10b488a4d241de1dc1f223edcaf1508c7c856ba99f031b51e',
     prefixBytes: 886, prefixSha256: '0ab73a1d37e0f791da4217105e24d8f793cddbc6a8d02039b80aeb0a671b464a',
     suffixBytes: 942, suffixSha256: 'f194915f13d22b4b60732cf13ab0fec051f3adf0abfa64568747a4352bb0b135',
   },
   {
-    file: 'security.html', bytes: 4629,
-    sha256: 'add6f16bda1d82ee437c0b0584c6b6abc897950634cd64be0de4306a61f2a3d2',
+    file: 'security.html', bytes: 4670,
+    sha256: 'a61fcdbd02f2989b2456eeb4e36021a8948eefea580497f2ab81610dcddb88b2',
     prefixBytes: 888, prefixSha256: '90a95007cf42068c5e9748a01be0a999fb160454082aecf64deffb9e12e6d9a2',
     suffixBytes: 920, suffixSha256: '1b067b44866de2ea4413325762a2c95ac5d4bb5ac4b9992a5c748e51fef5ef21',
   },
   {
-    file: 'status.html', bytes: 4621,
-    sha256: '02e8c8830af09332352c39929b335bd763536ed87a5404b73785c584607afba0',
+    file: 'status.html', bytes: 4662,
+    sha256: '38c85572e5f52b46e6b76dd5fe6a5281f2cc2ca2d3780e3596ebde047a534f5b',
     prefixBytes: 884, prefixSha256: '1ad1186c788fadd32621d064e50d4eab3a4d70ba967a3d488b1708b7041a9b63',
     suffixBytes: 916, suffixSha256: '3f9d3c7bf25d0a1ea2f5ff9b7ea48e9b8c800e288c2425aedae1737b06b2e689',
   },
   {
-    file: 'terms.html', bytes: 4591,
-    sha256: 'f88438375deef215e82fba6a70e075225e697540e70565cfd68ffc66086c1934',
+    file: 'terms.html', bytes: 4632,
+    sha256: 'f465765517041534b0a1d060d56d3f502b552652e84e032eae36e8ffd5f7561f',
     prefixBytes: 882, prefixSha256: '7052ac5334dceff3cdde534503e1267c239a808aae319d7a2ac3a13fae78f7af',
     suffixBytes: 888, suffixSha256: 'd3790f34e1fe36694b1cd6390a155df2c4f400884527255f437dc7811fc6a4cd',
   },
   {
-    file: 'explore.html', bytes: 5935,
-    sha256: '83c977beb79290ad9c76802a6e9c552c164486f3ecd8d921331f01aa109a251d',
+    file: 'explore.html', bytes: 5976,
+    sha256: '8528c74f5d34513df508202918cf305927955eb8b25874a87e8c198c2e264d7e',
     prefixBytes: 1156, prefixSha256: '33eb59dc0c5a3e19bc7a212d99f21037fcbd8f02e8ff35d982696fae4fa043ed',
     suffixBytes: 1958, suffixSha256: '4df1b6b41fcc0497238d09a449090e56d8e14acd90eeca4a2d9781bfa6888dae',
   },
   {
-    file: 'help.html', bytes: 4735,
-    sha256: '0f1f45851bdf78603b5a656e8a832716f358923f946060a81f3519c20dd79a03',
+    file: 'help.html', bytes: 4776,
+    sha256: 'dbf55d57e45453916cc0ed0bb831e773c3e1653703be5cefc3f42f036f4d4e35',
     prefixBytes: 1054, prefixSha256: '4d163265d0492c749dbcdf587d48680f7134aaf77f68e0b8e5769436c3153422',
     suffixBytes: 860, suffixSha256: '7de2451e6e775ee3c885306092d2e9e81c4141913666dff9823f960c7ec2990a',
   },
   {
-    file: 'login.html', bytes: 10913,
-    sha256: 'd5914c4b614e9abec1c11ba034a153d80bcf5b1696565341adee80aa67e324b0',
+    file: 'login.html', bytes: 10954,
+    sha256: '7d9a21bc454058f52c13010eb9b2642b53fb4dd32138c0713230978d22800914',
     prefixBytes: 1054, prefixSha256: '71826c9a85cc0fd8f85cee5b2b3d4671d947d64135f09507e94e0e731164b8e6',
     suffixBytes: 7038, suffixSha256: '636ac61eea1cd49943c61bca1ac4a38acf3081d476f47753649ccc570af511d3',
   },
@@ -139,11 +139,11 @@ test('site-header renderer exposes only the fixed page and byte-bound contract',
   assert.equal(Object.isFrozen(SITE_PAGE_FILES), true);
   assert.equal(MAX_SITE_TEMPLATE_BYTES, 65_536);
   assert.equal(MAX_SITE_HEADER_BYTES, 8_192);
-  assert.equal(header.length, 2825);
-  assert.equal(sha256(header), 'fd81f00c24b18653789e23d19e39f569c8c2b370dbedc999889ef94042979097');
+  assert.equal(header.length, 2866);
+  assert.equal(sha256(header), '739866a02126d0a337349bd602ef62c0e147f93b772c1eb8bc2530ca56aa177e');
 });
 
-test('all twelve composed pages preserve every old delivered byte and non-header region', async () => {
+test('all twelve composed pages match the reviewed header and preserve every non-header byte', async () => {
   for (const baseline of pageBaselines) {
     const source = await readFile(new URL(baseline.file, import.meta.url));
     const sourceCopy = Buffer.from(source), headerCopy = Buffer.from(header);
@@ -275,7 +275,7 @@ test('rendered pages retain complete no-JS navigation and all original locale me
     assert.match(html, /<a class="download-action" href="https:\/\/github.com\/maldous\/CircularQuay\/releases\/latest">/);
     assert.match(html, /<a href="\/login" id="login"/);
     assert.match(html, /<input id="site-search" type="text"[^>]*role="combobox"/);
-    assert.match(html, /<ul id="site-search-results"[^>]*role="listbox"/);
+    assert.match(html, /<div id="site-search-results"[^>]*role="grid"/);
   }
 });
 
