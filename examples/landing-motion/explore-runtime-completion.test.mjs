@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { browser } from '../../web/coverage-dom-fixture.test.mjs';
+import { readFile } from 'node:fs/promises';
+import { browser, publicHelpFetcher } from '../../web/coverage-dom-fixture.test.mjs';
 import { documentation } from './explore-manifest.js';
-import { navigationGroups } from './explore-navigation.js';
+import { navigationGroups, groupForDocument } from './explore-navigation.js';
 import { createGestureController, isAtDocumentTop, isIgnoredGestureTarget, isUpwardWheel } from './landing-navigation.js';
 import { createScenarioSession, storyReservationSessions, createOptionalSchedule, createVariantRotation, sessionStep, STEP_DURATION } from './scenario-flow.js';
 
@@ -18,6 +19,43 @@ test('actual documentation reader traverses complete snapshot, recovery, groups,
   }
   x.location.hash = '#doc=not-a-document&part=not-a-part'; x.event(x.window, 'hashchange'); await x.until(() => !!content.querySelector('.document-recovery')); assert.match(content.textContent, /nearest available/);
   x.location.hash = '#doc=' + documentation.documents[0].id; x.event(x.window, 'hashchange'); x.location.hash = '#group=unknown'; x.event(x.window, 'hashchange'); await x.drain(); assert.equal(root.dataset.view, 'home'); assert.equal(x.sources.length, 0);
+});
+
+test('a shared header search opens the matching document and preserves the topic rail', async t => {
+  const header = await readFile(new URL('./site-header.html', import.meta.url), 'utf8');
+  const group = groupForDocument('docs-architecture');
+  const x = browser(t, { html: header + markup, hash: '#group=' + encodeURIComponent(group.id) });
+  const requests = [];
+  globalThis.fetch = publicHelpFetcher(requests);
+  await import(`./header-search.js?owned-reader-search=${++sequence}`);
+  await import(`./explore.js?owned-reader-search=${++sequence}`);
+
+  const rail = x.document.querySelector('#document-list');
+  const railLinks = () => rail.querySelectorAll('.document-link').map(link => link.href);
+  const original = railLinks();
+  assert.ok(original.length > 1);
+  const input = x.document.querySelector('#site-search');
+  input.value = 'Architecture';
+  x.event(input, 'input');
+  await x.advance(100);
+  const suggestions = x.document.querySelector('#site-search-results');
+  const matchingDocument = () => [...suggestions.children].find(row =>
+    row.querySelector('strong')?.textContent === 'Architecture and trust boundaries'
+    && row.querySelector('.search-result-label')?.textContent === 'Documentation');
+  await x.until(() => !!matchingDocument());
+  assert.deepEqual(railLinks(), original);
+
+  x.event(matchingDocument(), 'click', { bubbles: true });
+  assert.equal(x.location.href, '/explore#doc=docs-architecture&part=part-1');
+  x.location.hash = new URL(x.location.href, x.document.baseURI).hash;
+  x.event(x.window, 'hashchange');
+  await x.until(() => x.document.querySelector('#document-status').hidden);
+  assert.equal(x.document.querySelector('#document-content h1').textContent, 'Architecture and trust boundaries');
+  assert.deepEqual(railLinks(), original);
+  assert.equal(rail.querySelector('[aria-current="page"]').textContent, 'Architecture and trust boundaries');
+  assert.ok(requests.length > 0);
+  assert.ok(requests.every(row => !row.path.includes('Architecture') && row.options.body === undefined));
+  assert.deepEqual(x.writes, []);
 });
 
 test('actual documentation reader normalizes a retained repository path before publishing source links', async t => {

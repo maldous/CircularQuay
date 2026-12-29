@@ -35,6 +35,27 @@ test('all genuine local routes render the declared synthetic boundary and delega
   assert.match(brandMarkup('<synthetic>'), /&lt;synthetic&gt;/);
 });
 
+test('local overview and variables links reopen the same workbench and saved context', t => {
+  const x = fixture(t);
+  x.route('environments');
+  const alternate = x.observed.state.collections.environments.rows.find(row => row.name !== x.observed.state.context);
+  assert.ok(alternate);
+  x.change('#context', alternate.name);
+  const state = x.observed.state;
+  const saved = x.saved();
+  const writeCount = x.writes.length;
+
+  for (const route of ['workbench', 'overview', 'variables']) {
+    x.route(route);
+    assert.equal(x.node('#main').textContent, 'Owned workbench delegate');
+    assert.equal(x.root.querySelector('.stats'), null);
+    assert.equal(x.observed.state, state);
+    assert.equal(x.observed.state.context, alternate.name);
+  }
+  assert.deepEqual(x.saved(), saved);
+  assert.equal(x.writes.length, writeCount);
+});
+
 test('all account/operator routes retain presentation-only role boundaries and no account credentials', t => {
   const x = fixture(t, 'remote');
   for (const scope of ['Account', 'Operator']) for (const key of remoteModel.navigation[scope]) {

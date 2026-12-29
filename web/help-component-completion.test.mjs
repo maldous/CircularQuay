@@ -11,6 +11,17 @@ const load = name => import(new URL(`${name}?owned-component=${++sequence}`, imp
 const click = (x, node) => x.event(node, 'click', { bubbles: true });
 async function ready(x, root) { await x.until(() => /guides;/.test(root.querySelector('.help-status').textContent)); }
 
+function watchDigest(t) {
+  let complete = false;
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, 'digest', async (...args) => {
+    const value = await digest(...args);
+    complete = true;
+    return value;
+  });
+  return () => complete;
+}
+
 test('real help component browses, locally searches, navigates, restores focus and disposes pending work', async t => {
   const x = browser(t); const requests = []; globalThis.fetch = publicHelpFetcher(requests);
   const { mountHelp, openHelp } = await load('help.js'); const root = x.document.querySelector('#app'); let closes = 0;
@@ -30,7 +41,8 @@ test('real help component browses, locally searches, navigates, restores focus a
   input.value = 'pending'; x.event(input, 'input'); view.dispose(); const before = root.innerHTML; await x.advance(500); assert.equal(root.innerHTML, before);
   const opener = x.document.createElement('button'); x.document.body.append(opener); opener.focus(); openHelp('start', opener);
   const dialog = x.document.querySelector('dialog.help-dialog'); assert.equal(dialog.open, true); await x.until(() => !!dialog.querySelector('.help-body'));
-  openHelp('policy', opener); await x.until(() => /Policy/i.test(dialog.querySelector('.help-article').textContent)); dialog.close(); assert.equal(x.document.activeElement, opener);
+  openHelp('policy', opener); await x.until(() => /Policy/i.test(dialog.querySelector('.help-article').textContent));
+  click(x, dialog.querySelector('[data-help-close]')); assert.equal(dialog.open, false); assert.equal(x.document.activeElement, opener);
   assert.equal(x.writes.length, 0);
 });
 
@@ -49,20 +61,113 @@ test('stale/disposed catalog, search and article results cannot replace a newer 
   const gate = new Promise(resolve => { release = resolve; });
   globalThis.fetch = publicHelpFetcher(requests, { before: path => blocked && path.includes('article-') ? gate : Promise.resolve() });
   const { mountHelp } = await load('help.js'); const root = x.document.querySelector('#app'); const view = mountHelp(root); await ready(x, root);
-  let completedDigests = 0;
-  const actualDigest = crypto.subtle.digest.bind(crypto.subtle);
-  t.mock.method(crypto.subtle, 'digest', async (...args) => {
-    const value = await actualDigest(...args);
-    completedDigests++;
-    return value;
-  });
+  const digestCompleted = watchDigest(t);
   click(x, root.querySelector('[data-topic]'));
   await x.until(() => requests.some(row => row.path.includes('article-')));
   view.dispose(); root.innerHTML = '<p>New independent page</p>'; blocked = false; release();
-  await x.until(() => completedDigests > 0);
+  await x.until(digestCompleted);
   assert.equal(root.textContent, 'New independent page');
   const abandoned = x.document.createElement('section'); x.document.body.append(abandoned); const next = mountHelp(abandoned, { topic: 'not-in-catalog', standalone: true }); await x.until(() => !!abandoned.querySelector('[data-help-retry]'));
   assert.equal(abandoned.querySelector('.help-page-link'), null); next.dispose();
+});
+
+test('a failed search index can be retried without sending the search text', async t => {
+  const x = browser(t);
+  const requests = [];
+  let failIndex = true;
+  globalThis.fetch = publicHelpFetcher(requests, {
+    transform(bytes, path) {
+      return failIndex && path.includes('/search-') ? Buffer.from('INVALID') : bytes;
+    },
+  });
+  const { mountHelp } = await load('help.js');
+  const root = x.document.querySelector('#app');
+  const view = mountHelp(root);
+  await ready(x, root);
+  assert.equal(requests.some(row => row.path.includes('/search-')), false);
+
+  const input = root.querySelector('#help-query');
+  input.value = 'TypeScript';
+  x.event(input, 'keydown', { key: 'Enter' });
+  await x.until(() => !!root.querySelector('[data-help-reload]'));
+  assert.equal(root.querySelector('.help-status').getAttribute('role'), 'alert');
+
+  failIndex = false;
+  click(x, root.querySelector('[data-help-reload]'));
+  await x.until(() => /matching articles/.test(root.querySelector('.help-status').textContent));
+  assert.ok(root.querySelector('[data-topic]'));
+  assert.equal(requests.filter(row => row.path.includes('/search-')).length, 2);
+  assert.ok(requests.every(row => !row.path.includes(input.value) && row.options.body === undefined));
+  assert.deepEqual(x.writes, []);
+  view.dispose();
+});
+
+test('a pending search cannot replace a newer browse view', async t => {
+  const x = browser(t);
+  const requests = [];
+  let releaseIndex;
+  const indexHold = new Promise(resolve => { releaseIndex = resolve; });
+  globalThis.fetch = publicHelpFetcher(requests, {
+    before: path => path.includes('/search-') ? indexHold : Promise.resolve(),
+  });
+  const { mountHelp } = await load('help.js');
+  const root = x.document.querySelector('#app');
+  const view = mountHelp(root);
+  await ready(x, root);
+  const input = root.querySelector('#help-query');
+  input.focus();
+  input.value = 'TypeScript';
+  x.event(input, 'keydown', { key: 'Enter' });
+  await x.until(() => requests.some(row => row.path.includes('/search-')));
+  input.value = '';
+  x.event(input, 'keydown', { key: 'Enter' });
+  await ready(x, root);
+  const browse = root.querySelector('.help-results').innerHTML;
+
+  const digestCompleted = watchDigest(t);
+  releaseIndex();
+  await x.until(digestCompleted);
+  assert.match(root.querySelector('.help-status').textContent, /guides;/);
+  assert.equal(root.querySelector('.help-results').innerHTML, browse);
+  assert.equal(x.document.activeElement, input);
+  view.dispose();
+});
+
+test('an older verified article cannot replace a newer selection', async t => {
+  const x = browser(t);
+  const requests = [];
+  let releaseArticle;
+  const articleHold = new Promise(resolve => { releaseArticle = resolve; });
+  let slowArticle;
+  globalThis.fetch = publicHelpFetcher(requests, {
+    before: path => path === slowArticle ? articleHold : Promise.resolve(),
+  });
+  const { mountHelp } = await load('help.js');
+  const root = x.document.querySelector('#app');
+  const view = mountHelp(root);
+  await ready(x, root);
+  const [first, second] = root.querySelectorAll('[data-topic]');
+  const firstTitle = first.querySelector('strong').textContent;
+  const secondTitle = second.querySelector('strong').textContent;
+  assert.notEqual(firstTitle, secondTitle);
+  const manifest = JSON.parse(await readFile(new URL('./help/generated/manifest.json', import.meta.url)));
+  const catalog = JSON.parse(await readFile(new URL('.' + manifest.catalog.path, import.meta.url)));
+  slowArticle = catalog.documents.find(item => item.id === first.dataset.topic).article.path;
+
+  click(x, first);
+  await x.until(() => requests.some(row => row.path === slowArticle));
+  click(x, second);
+  const article = root.querySelector('.help-article');
+  await x.until(() => article.querySelector('h2')?.textContent === secondTitle);
+
+  const digestCompleted = watchDigest(t);
+  releaseArticle();
+  await x.until(digestCompleted);
+  assert.equal(article.querySelector('h2').textContent, secondTitle);
+  assert.equal(first.getAttribute('aria-current'), null);
+  assert.equal(second.getAttribute('aria-current'), 'page');
+  assert.equal(x.document.activeElement, article);
+  view.dispose();
 });
 
 test('actual launcher topic/schema keyboard routes use public assets only and retain a single launcher', async t => {
@@ -78,8 +183,27 @@ test('actual launcher topic/schema keyboard routes use public assets only and re
 test('standalone help entry binds only validated topics and client-help adapter preserves static fetch options', async t => {
   const x = browser(t, { html: '<main id="help-page"></main>', hash: '#policy' }); const requests = []; globalThis.fetch = publicHelpFetcher(requests);
   await load('help-page.js'); const root = x.document.querySelector('#help-page'); await x.until(() => !!root.querySelector('.help-body')); assert.equal(root.lang, 'en'); assert.equal(root.querySelector('.help-page-link'), null);
+  const articleRequests = requests.filter(row => row.path.includes('/article-')).length;
+  x.location.hash = '#/policy';
+  x.document.body.innerHTML = '<main id="help-page"></main>';
+  await load('help-page.js');
+  const fallback = x.document.querySelector('#help-page');
+  await ready(x, fallback);
+  assert.equal(fallback.lang, 'en');
+  assert.equal(fallback.querySelector('.help-article h2').textContent, 'Find a guide');
+  assert.equal(fallback.querySelector('[aria-current]'), null);
+  assert.equal(fallback.querySelector('[data-help-retry]'), null);
+  assert.equal(requests.filter(row => row.path.includes('/article-')).length, articleRequests);
+  assert.equal(x.document.activeElement, fallback.querySelector('#help-query'));
   const adapter = await import('../examples/landing-motion/client-help/help-catalog.js'); assert.equal(adapter.previewHelpAssetPath(new URL('https://preview.invalid/help/generated/manifest.json')), '/client-help/generated/manifest.json'); assert.equal(adapter.previewHelpAssetPath('/unrelated'), '/unrelated');
   const store = adapter.createPreviewHelpStore(publicHelpFetcher(requests)); assert.ok((await store.catalog()).documents.length > 0); assert.ok(requests.some(row => row.path.startsWith('/client-help/'))); assert.ok(requests.every(row => row.options.credentials === 'same-origin'));
+});
+
+test('unterminated code fences retain escaped plain text and keyboard access', async t => {
+  browser(t);
+  const { helpMarkdown } = await load('help.js');
+  assert.equal(helpMarkdown('Example\r\n```js\r\n<script> & "data"'),
+    '<p>Example</p><pre tabindex="0"><code>&lt;script&gt; &amp; &quot;data&quot;</code></pre>');
 });
 
 test('remaining closed help contract discriminants reject malformed bounded records rather than accept inferred metadata', async () => {
@@ -91,6 +215,13 @@ test('remaining closed help contract discriminants reject malformed bounded reco
   for (const edit of [x => { x.documents = []; }, x => { x.documents[0].audiences = [null]; }, x => { x.documents[0].article.path = x.documents[1].article.path; }, x => { x.documents[0].summary = ''; }]) { const value = clone(catalog); edit(value); assert.throws(() => contract.validateHelpCatalog(value, manifest.contentVersion)); }
   for (const edit of [x => { x.documentIds = ['wrong']; }, x => { x.postings = []; }, x => { x.postings = { '!': [] }; }, x => { x.postings = { valid: [[0]] }; }, x => { x.postings = { valid: [[0, 1], [0, 2]] }; }, x => { x.postings = { valid: [[0, Infinity]] }; }]) { const value = clone(postings); edit(value); assert.throws(() => contract.validateHelpPostings(value, manifest.contentVersion, catalog.documents)); }
   for (const edit of [x => { x.bodyMarkdown = ''; }, x => { x.canonicalRefs = [{ repoPath: '../private', revision: 'a'.repeat(40), sha256: 'a'.repeat(64) }]; }, x => { x.canonicalRefs = [{ repoPath: '/private', revision: 'a'.repeat(40), sha256: 'a'.repeat(64) }]; }, x => { x.canonicalRefs = [{ repoPath: 'safe', revision: 'x', sha256: 'bad' }]; }]) { const value = clone(article); edit(value); assert.throws(() => contract.validateHelpArticle(value, manifest.contentVersion, item.id)); }
+  assert.throws(() => contract.validateHelpManifest({ ...manifest, catalog: manifest.search, search: manifest.catalog }),
+    /unavailable or incompatible/);
+  const mismatchedArticle = clone(catalog);
+  [mismatchedArticle.documents[0].article, mismatchedArticle.documents[1].article] =
+    [mismatchedArticle.documents[1].article, mismatchedArticle.documents[0].article];
+  assert.throws(() => contract.validateHelpCatalog(mismatchedArticle, manifest.contentVersion),
+    /unavailable or incompatible/);
   assert.equal(manifest.contentVersion, helpRelease.contentVersion);
 });
 
@@ -107,6 +238,19 @@ test('payload transport grammar refuses null bodies, failed HTTP, misleading len
   for (const res of [response(null), response('{}', {}, 404), response('{}', { 'Content-Length': 'NaN' }), response('{}', { 'Content-Length': '4194305' }), response('{}', { 'Content-Type': '' }), response('{')]) await assert.rejects(contract.readHelpJson(res), /unavailable or incompatible/);
   await assert.rejects(contract.readHelpJson(response('{}'), { bytes: 3, sha256: '0'.repeat(64) }), /unavailable or incompatible/);
   for (const value of [null, [], { path: '/help/generated/article-a-' + '0'.repeat(64) + '.json', sha256: '0'.repeat(64), bytes: 0 }, { path: '/help/generated/catalog-' + '0'.repeat(64) + '.json', sha256: '0'.repeat(64), bytes: Number.MAX_SAFE_INTEGER }]) assert.throws(() => contract.validateHelpAsset(value));
+});
+
+test('an oversized help stream retains the validation failure even when cancellation rejects', async () => {
+  let cancelCalls = 0;
+  const stream = new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array([123, 125, 10])); },
+    cancel() { cancelCalls++; throw new Error('owned cancellation failure'); },
+  });
+  const response = new Response(stream, { headers: { 'Content-Type': 'application/json' } });
+  await assert.rejects(contract.readHelpJson(response, { bytes: 2, sha256: '0'.repeat(64) }),
+    /unavailable or incompatible/);
+  assert.equal(cancelCalls, 1);
+  assert.equal(stream.locked, false);
 });
 
 test('an unexpected initial search setup failure reports the fixed error state without retaining workspace data', async t => {
