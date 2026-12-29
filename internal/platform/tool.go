@@ -30,6 +30,10 @@ type ToolInvocation struct {
 	// ValidateSelected can only narrow admission. It receives the retained
 	// object's native reference for additional checks such as Git privileges.
 	ValidateSelected func(string) error
+
+	// Only the workload path can request pinned script semantics. Native
+	// provider and audit operations never select an interpreter here.
+	workload bool
 }
 
 // RunVerifiedTool keeps the file under review open through completion. Only
@@ -61,19 +65,31 @@ func runVerifiedTool(ctx context.Context, spec ToolInvocation, run func(*exec.Cm
 	if err := admitToolImage(spec, file, resolved, before); err != nil {
 		return err
 	}
+	spec.Env = env
+	return spec.runAdmitted(ctx, file, resolved, argv, run)
+}
+
+func (spec ToolInvocation) runAdmitted(ctx context.Context, file *os.File, resolved string, argv []string, run func(*exec.Cmd) error) error {
+	start := func(cmd *exec.Cmd) error {
+		cmd.Dir, cmd.Env, cmd.WaitDelay = spec.Dir, spec.Env, spec.WaitDelay
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = spec.Stdin, spec.Stdout, spec.Stderr
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return run(cmd)
+	}
+	if spec.workload && spec.SHA256 != "" {
+		if handled, err := runPinnedScript(ctx, file, resolved, argv, start); handled {
+			return err
+		}
+	}
 	cmd, err := retainedToolCommand(ctx, file, resolved)
 	if err != nil {
 		return err
 	}
-	// The OS selects the retained image. Preserve the caller's spelling for
-	// argv[0] (notably multi-call programs) without using it to search PATH.
+	// Keep the caller's spelling for multi-call programs without a PATH search.
 	cmd.Args = argv
-	cmd.Dir, cmd.Env, cmd.WaitDelay = spec.Dir, env, spec.WaitDelay
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = spec.Stdin, spec.Stdout, spec.Stderr
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return run(cmd)
+	return start(cmd)
 }
 
 func validToolInputs(argv, env []string, directory string) bool {

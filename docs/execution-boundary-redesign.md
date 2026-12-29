@@ -36,6 +36,30 @@ The implementation must not silently fall back to the original pathname. It must
 
 For systemd, production execution will use the literal fixed command family. The `path` field in the internal test seam must not remain a production-controlled input; tests can inject a narrow runner instead.
 
+### Digest-pinned shell workloads
+
+On Linux and macOS a workload with a configured digest and an exact
+`#!/bin/sh` first line (LF) runs as a sourced script. CircularQuay checks the
+script's identity and effective execute permission, then gives the protected
+system shell an open descriptor for the script. A constant shell directive
+reads that descriptor. The configured command spelling becomes `$0` and the
+remaining arguments stay separate, including empty arguments. Standard input
+remains available to the workload. Failed admission stops the launch.
+
+This contract is limited to workload commands. It does not select an
+interpreter for a provider, Git, a service command or an audit tool. Other
+script headers retain native handling without a configured-alias guarantee.
+The digest covers the script. The system shell and any files the script reads
+need their own trust controls. Prevent concurrent writes to installed files.
+
+Sourcing has different top-level return behavior from direct execution.
+Sites that require kernel policy hooks on direct script execution must use
+a qualified native executable instead. Linux retains the shell image and
+the script on separate descriptors. Darwin checks the script against an
+execute-only open and retains its contents by descriptor, but starts the
+root-owned system shell by its verified system path. That system path
+requires separate native host assurance.
+
 ### Windows
 
 The Windows backend will use maintained `golang.org/x/sys/windows` APIs to open the canonical executable with `GENERIC_READ | GENERIC_EXECUTE` and only `FILE_SHARE_READ`. It hashes and validates through that held handle, then calls `CreateProcess` with the exact canonical application path while retaining the handle until process creation completes.

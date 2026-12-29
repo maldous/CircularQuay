@@ -135,6 +135,10 @@ func (provider nativeProvider) Status(path string) (Status, error) {
 }
 
 func (provider nativeProvider) statusWithPairedReader(path string, validateIdentity func() error, read func(context.Context, *os.File) (Status, error)) (Status, error) {
+	return provider.statusWithDirectory(path, validateIdentity, openQuotaDirectory, read)
+}
+
+func (provider nativeProvider) statusWithDirectory(path string, validateIdentity func() error, open func(string) (*os.File, error), read func(context.Context, *os.File) (Status, error)) (Status, error) {
 	ctx := provider.ctx
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
@@ -145,7 +149,7 @@ func (provider nativeProvider) statusWithPairedReader(path string, validateIdent
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
 	}
-	directory, err := openQuotaDirectory(path)
+	directory, err := open(path)
 	if err != nil {
 		return pairedQuotaResult(ctx, Status{}, err)
 	}
@@ -158,6 +162,10 @@ func (provider nativeProvider) statusWithPairedReader(path string, validateIdent
 }
 
 func openQuotaDirectory(path string) (*os.File, error) {
+	return openQuotaDirectoryWithOperation(path, unix.Openat2)
+}
+
+func openQuotaDirectoryWithOperation(path string, open func(int, string, *unix.OpenHow) (int, error)) (*os.File, error) {
 	if !filepath.IsAbs(path) {
 		return nil, ErrUnsupported
 	}
@@ -167,7 +175,7 @@ func openQuotaDirectory(path string) (*os.File, error) {
 	}
 	// Reject symlinks in every component during the actual open, including
 	// any alias introduced since the private-directory check.
-	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+	fd, err := open(unix.AT_FDCWD, path, &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS,
 	})

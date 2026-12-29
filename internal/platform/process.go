@@ -66,6 +66,7 @@ func runWithIOOperations(ctx context.Context, work model.Workload, gen model.Gen
 	// the pipe drain so that such a descriptor does not indefinitely retain the
 	// caller, but do not claim this closes or contains that descendant.
 	spec := ToolInvocation{
+		workload:  true,
 		Path:      args[0],
 		SHA256:    work.CommandSHA256,
 		Args:      args[1:],

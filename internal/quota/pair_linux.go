@@ -174,7 +174,11 @@ func (auth pairAuthorization) authorizes(pair []byte, uid int, epoch uint64) boo
 
 // Hash the running image, never argv[0] or a replacement at its original name.
 func (pair releasePair) matchesCaller() bool {
-	file, err := os.Open("/proc/self/exe")
+	return pair.matchesCallerWithOpen(os.Open)
+}
+
+func (pair releasePair) matchesCallerWithOpen(open func(string) (*os.File, error)) bool {
+	file, err := open("/proc/self/exe")
 	if err != nil {
 		return false
 	}
@@ -193,29 +197,55 @@ type admissionKey struct{}
 // PrepareNative establishes descriptor isolation at CLI startup. Absence of
 // admission blocks only operations that depend on native quota inspection.
 func PrepareNative(ctx context.Context) context.Context {
-	if _, err := linkedPairTrust(); err != nil {
+	return prepareNative(ctx, linkedPairTrust, platform.AdmitNativeSocketHelpers)
+}
+
+func prepareNative(ctx context.Context, loadTrust func() (pairTrust, error), admit func() (platform.NativeSocketAdmission, error)) context.Context {
+	if _, err := loadTrust(); err != nil {
 		return ctx
 	}
-	admission, err := platform.AdmitNativeSocketHelpers()
+	admission, err := admit()
 	if err != nil {
 		return ctx
 	}
 	return context.WithValue(ctx, admissionKey{}, admission)
 }
 
+type pairReadOperations struct {
+	loadTrust     func() (pairTrust, error)
+	withSelection func(string, func([]byte, []byte, uint64, string) error) error
+	uid           func() int
+	now           func() time.Time
+	matchesCaller func(releasePair) bool
+	openImage     func(string, string, int64) (*platform.VerifiedExecutable, error)
+	readQuota     func(context.Context, platform.NativeSocketAdmission, *platform.VerifiedExecutable, *os.File) (Status, error)
+}
+
 func readPairedQuota(ctx context.Context, directory *os.File) (Status, error) {
+	return readPairedQuotaWithOperations(ctx, directory, pairReadOperations{
+		loadTrust:     linkedPairTrust,
+		withSelection: withPairSelection,
+		uid:           os.Geteuid,
+		now:           time.Now,
+		matchesCaller: releasePair.matchesCaller,
+		openImage:     platform.OpenQuotaImage,
+		readQuota:     readNativeHelperQuota,
+	})
+}
+
+func readPairedQuotaWithOperations(ctx context.Context, directory *os.File, ops pairReadOperations) (Status, error) {
 	admission, ok := ctx.Value(admissionKey{}).(platform.NativeSocketAdmission)
-	trust, err := linkedPairTrust()
+	trust, err := ops.loadTrust()
 	if !ok || err != nil {
 		return Status{}, ErrUnsupported
 	}
 	var result Status
-	err = withPairSelection(pairRoot, func(pair, permit []byte, epoch uint64, digest string) error {
-		selection, err := trust.verify(pair, permit, epoch, digest, os.Geteuid(), time.Now().Unix())
-		if err != nil || !selection.pair.matchesCaller() {
+	err = ops.withSelection(pairRoot, func(pair, permit []byte, epoch uint64, digest string) error {
+		selection, err := trust.verify(pair, permit, epoch, digest, ops.uid(), ops.now().Unix())
+		if err != nil || !ops.matchesCaller(selection.pair) {
 			return ErrUnsupported
 		}
-		result, err = selection.read(ctx, admission, directory, trust.maxAge)
+		result, err = selection.read(ctx, admission, directory, trust.maxAge, ops)
 		return err
 	})
 	if err != nil {
@@ -224,19 +254,19 @@ func readPairedQuota(ctx context.Context, directory *os.File) (Status, error) {
 	return result, nil
 }
 
-func (s quotaSelection) read(ctx context.Context, admission platform.NativeSocketAdmission, directory *os.File, maxAge int64) (Status, error) {
-	image, err := platform.OpenQuotaImage(pairRoot, s.pair.HelperDigest, s.pair.HelperSize)
+func (s quotaSelection) read(ctx context.Context, admission platform.NativeSocketAdmission, directory *os.File, maxAge int64, ops pairReadOperations) (Status, error) {
+	image, err := ops.openImage(pairRoot, s.pair.HelperDigest, s.pair.HelperSize)
 	if err != nil {
 		return Status{}, ErrUnsupported
 	}
 	defer image.Close()
 	// Recheck after both potentially expensive hashes. Keep the selection
 	// lock through the exchange so an update cannot race the admitted pair.
-	if !s.authorization.current(time.Now().Unix(), maxAge) {
+	if !s.authorization.current(ops.now().Unix(), maxAge) {
 		return Status{}, ErrUnsupported
 	}
-	status, err := readNativeHelperQuota(ctx, admission, image, directory)
-	if !s.authorization.current(time.Now().Unix(), maxAge) {
+	status, err := ops.readQuota(ctx, admission, image, directory)
+	if !s.authorization.current(ops.now().Unix(), maxAge) {
 		return Status{}, ErrUnsupported
 	}
 	return status, err

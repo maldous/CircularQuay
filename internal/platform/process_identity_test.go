@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -223,7 +224,12 @@ func inertWorkload(t *testing.T) model.Workload {
 	t.Helper()
 	const fixture = "inert workload fixture"
 	directory := secureTempDir(t)
-	path := filepath.Join(directory, "workload-fixture")
+	name := "workload-fixture"
+	if runtime.GOOS == "windows" {
+		// Windows validates the path extension when constructing exec.Cmd.
+		name += ".exe"
+	}
+	path := filepath.Join(directory, name)
 	if err := WriteProtected(path, []byte(fixture)); err != nil {
 		t.Fatal(err)
 	}

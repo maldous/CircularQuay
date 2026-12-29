@@ -61,24 +61,37 @@ func validQuotaImageSelection(root, digest string, size int64) bool {
 	return err == nil
 }
 
+type quotaRootOperations struct {
+	open    func(string, int, uint32) (int, error)
+	openAt  func(int, string, int, uint32) (int, error)
+	trusted func(int, uint32, bool) bool
+	close   func(int) error
+}
+
 func openQuotaImageRoot(root string, uid uint32) (int, error) {
+	return openQuotaImageRootWithOperations(root, uid, quotaRootOperations{
+		open: unix.Open, openAt: unix.Openat, trusted: trustedQuotaImageDirectory, close: unix.Close,
+	})
+}
+
+func openQuotaImageRootWithOperations(root string, uid uint32, ops quotaRootOperations) (int, error) {
 	const flags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	current, err := unix.Open("/", flags, 0)
+	current, err := ops.open("/", flags, 0)
 	if err != nil {
 		return -1, err
 	}
 	for _, part := range strings.Split(strings.TrimPrefix(root, "/"), "/") {
-		if !trustedQuotaImageDirectory(current, uid, false) {
-			_ = unix.Close(current)
+		if !ops.trusted(current, uid, false) {
+			_ = ops.close(current)
 			return -1, fault.New(fault.Trust, "quota helper root ancestry")
 		}
-		next, err := unix.Openat(current, part, flags, 0)
-		closeErr := unix.Close(current)
+		next, err := ops.openAt(current, part, flags, 0)
+		closeErr := ops.close(current)
 		if err != nil {
 			return -1, err
 		}
 		if closeErr != nil {
-			_ = unix.Close(next)
+			_ = ops.close(next)
 			return -1, closeErr
 		}
 		current = next
@@ -127,14 +140,27 @@ func openQuotaImageFile(directory int, path string, size int64, uid uint32, befo
 		!trustedQuotaImageFile(*before, uid, size) {
 		return nil, "", nil, fault.New(fault.Trust, "quota helper image permissions or length")
 	}
-	fd, err := openQuotaImageEntry(directory, quotaHelperImageName, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY)
+	return openAdmittedQuotaImageFile(directory, path, *before, quotaImageFileOperations{
+		open: openQuotaImageEntry, newFile: os.NewFile, stat: (*os.File).Stat, close: (*os.File).Close,
+	})
+}
+
+type quotaImageFileOperations struct {
+	open    func(int, string, uint64) (int, error)
+	newFile func(uintptr, string) *os.File
+	stat    func(*os.File) (os.FileInfo, error)
+	close   func(*os.File) error
+}
+
+func openAdmittedQuotaImageFile(directory int, path string, before unix.Stat_t, ops quotaImageFileOperations) (*os.File, string, os.FileInfo, error) {
+	fd, err := ops.open(directory, quotaHelperImageName, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY)
 	if err != nil {
 		return nil, "", nil, fault.New(fault.Trust, "open quota helper image")
 	}
-	file := os.NewFile(uintptr(fd), path)
-	info, err := file.Stat()
-	if err != nil || !sameQuotaImage(file, *before) {
-		_ = file.Close()
+	file := ops.newFile(uintptr(fd), path)
+	info, err := ops.stat(file)
+	if err != nil || !sameQuotaImage(file, before) {
+		_ = ops.close(file)
 		return nil, "", nil, fault.New(fault.Trust, "quota helper image changed")
 	}
 	return file, path, info, nil

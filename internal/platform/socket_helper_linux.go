@@ -20,6 +20,12 @@ type NativeSocketAdmission struct {
 	marked bool
 }
 
+type nativeSocketHelperOperations struct {
+	start func(*exec.Cmd) error
+	kill  func(*os.Process) error
+	wait  func(*exec.Cmd) error
+}
+
 // AdmitNativeSocketHelpers marks inherited descriptors above stderr without
 // closing them in the caller. Use it at controlled CLI startup before any
 // child launch. All later descriptor creation and receipt must preserve
@@ -41,6 +47,14 @@ func admitNativeSocketHelpers(mark func(uint, uint, uint) error) (NativeSocketAd
 // cancellation and exactly one call to the returned wait function. The PID
 // identifies the child until it is reaped.
 func (executable *VerifiedExecutable) StartNativeSocketHelper(ctx context.Context, admission NativeSocketAdmission, socket *os.File) (int32, func() error, error) {
+	return executable.startNativeSocketHelper(ctx, admission, socket, nativeSocketHelperOperations{
+		start: (*exec.Cmd).Start,
+		kill:  (*os.Process).Kill,
+		wait:  (*exec.Cmd).Wait,
+	})
+}
+
+func (executable *VerifiedExecutable) startNativeSocketHelper(ctx context.Context, admission NativeSocketAdmission, socket *os.File, operations nativeSocketHelperOperations) (int32, func() error, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, nil, err
 	}
@@ -56,19 +70,23 @@ func (executable *VerifiedExecutable) StartNativeSocketHelper(ctx context.Contex
 	helper := exec.CommandContext(ctx, "/proc/self/fd/3")
 	helper.Env = []string{}
 	helper.ExtraFiles = []*os.File{executable.file, socket}
-	if err := helper.Start(); err != nil {
+	if err := operations.start(helper); err != nil {
 		return 0, nil, fault.New(fault.Apply, "start native socket helper")
 	}
 	pid := helper.Process.Pid
 	if pid < 1 || pid > math.MaxInt32 {
-		_ = helper.Process.Kill()
-		_ = helper.Wait()
+		_ = operations.kill(helper.Process)
+		_ = operations.wait(helper)
 		return 0, nil, fault.New(fault.Apply, "native socket helper identity")
 	}
-	return int32(pid), helper.Wait, nil
+	return int32(pid), func() error { return operations.wait(helper) }, nil
 }
 
 func validateNativeSocketImage(file *os.File) error {
+	return validateNativeSocketImageWith(file, hasNoFileCapabilities)
+}
+
+func validateNativeSocketImageWith(file *os.File, noCapabilities func(*os.File) bool) error {
 	info, err := file.Stat()
 	if err != nil || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
 		return fault.New(fault.Trust, "unsafe native socket helper mode")
@@ -79,7 +97,7 @@ func validateNativeSocketImage(file *os.File) error {
 	if _, err := file.ReadAt(header[:], 0); err != nil || !bytes.Equal(header[:], []byte{0x7f, 'E', 'L', 'F'}) {
 		return fault.New(fault.Trust, "native socket helper requires ELF")
 	}
-	if !hasNoFileCapabilities(file) {
+	if !noCapabilities(file) {
 		return fault.New(fault.Trust, "unsafe native socket helper capabilities")
 	}
 	return nil

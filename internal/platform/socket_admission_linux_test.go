@@ -5,6 +5,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"flag"
 	"math"
 	"os"
 	"os/exec"
@@ -53,6 +54,12 @@ func TestNativeSocketAdmissionRetainsCallerFileAcrossExecBoundary(t *testing.T) 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	probe := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNativeSocketAdmissionRetainsCallerFileAcrossExecBoundary$")
+	// The caller is a separate instance of this same test binary. Let Go's
+	// test driver collect its real admission counters in the parent profile.
+	// The marker remains the only environment value forwarded to the child.
+	if dir := flag.Lookup("test.gocoverdir"); testing.CoverMode() != "" && dir != nil && dir.Value.String() != "" {
+		probe.Args = append(probe.Args, "-test.gocoverdir="+dir.Value.String())
+	}
 	probe.Env = []string{socketAdmissionFixture + "=" + file.Name()}
 	probe.ExtraFiles = make([]*os.File, socketAdmissionMarkerFD-2)
 	probe.ExtraFiles[len(probe.ExtraFiles)-1] = file

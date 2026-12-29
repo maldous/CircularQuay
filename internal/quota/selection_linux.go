@@ -34,20 +34,22 @@ type pairSelectionAnchorRecord struct {
 // withPairSelection holds the administrator's stable shared lock through the
 // caller's validation and use of the selected pair. The caller verifies both
 // documents' signatures and the authorization revision against this anchor.
-func withPairSelection(root string, use func(pair, permit []byte, epoch uint64, activeDigest string) error) (result error) {
-	effectiveUID := int64(os.Geteuid())
+func withPairSelection(root string, use func(pair, permit []byte, epoch uint64, activeDigest string) error) error {
+	return withPairSelectionDirectories(root, int64(os.Geteuid()), 0, openSelectionDirectory, use)
+}
+
+func withPairSelectionDirectories(root string, effectiveUID int64, adminUID uint32, openDirectory func(string, uint32, uint32) (int, error), use func([]byte, []byte, uint64, string) error) (result error) {
 	if effectiveUID < 0 || effectiveUID > math.MaxUint32 {
 		return ErrUnsupported
 	}
 	uid := uint32(effectiveUID)
-	const adminUID = 0
-	user, err := openSelectionDirectory(root, uid, adminUID)
+	user, err := openDirectory(root, uid, adminUID)
 	if err != nil {
 		return err
 	}
 	defer closeSelectionResource(func() error { return unix.Close(user) }, &result)
 	anchorRoot := filepath.Join(pairSelectionAnchor, strconv.FormatInt(effectiveUID, 10))
-	admin, err := openSelectionDirectory(anchorRoot, adminUID, adminUID)
+	admin, err := openDirectory(anchorRoot, adminUID, adminUID)
 	if err != nil {
 		return err
 	}
@@ -56,10 +58,14 @@ func withPairSelection(root string, use func(pair, permit []byte, epoch uint64, 
 }
 
 func openSelectionDirectory(path string, owner, systemOwner uint32) (int, error) {
+	return openSelectionDirectoryFrom(path, owner, systemOwner, unix.Open)
+}
+
+func openSelectionDirectoryFrom(path string, owner, systemOwner uint32, openRoot func(string, int, uint32) (int, error)) (int, error) {
 	if path == "/" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return -1, ErrUnsupported
 	}
-	root, err := unix.Open("/", selectionDirFlags, 0)
+	root, err := openRoot("/", selectionDirFlags, 0)
 	if err != nil {
 		return -1, ErrUnsupported
 	}
@@ -100,7 +106,13 @@ func privateSelectionDirectory(directory int, owner uint32) bool {
 		info.Mode == unix.S_IFDIR|0700
 }
 
-func withPairSelectionFiles(user, admin int, userUID, adminUID uint32, use func([]byte, []byte, uint64, string) error) (result error) {
+func withPairSelectionFiles(user, admin int, userUID, adminUID uint32, use func([]byte, []byte, uint64, string) error) error {
+	return withPairSelectionFilesFrom(user, admin, userUID, adminUID, use, readPairSelection)
+}
+
+type pairSelectionReader func(user, admin int, userUID, adminUID uint32) ([]byte, []byte, pairSelectionAnchorRecord, error)
+
+func withPairSelectionFilesFrom(user, admin int, userUID, adminUID uint32, use func([]byte, []byte, uint64, string) error, read pairSelectionReader) (result error) {
 	if use == nil || !privateSelectionDirectory(user, userUID) {
 		return ErrUnsupported
 	}
@@ -112,7 +124,7 @@ func withPairSelectionFiles(user, admin int, userUID, adminUID uint32, use func(
 	if unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB) != nil {
 		return ErrUnsupported
 	}
-	pair, permit, anchor, err := readPairSelection(user, admin, userUID, adminUID)
+	pair, permit, anchor, err := read(user, admin, userUID, adminUID)
 	if err != nil {
 		return err
 	}
@@ -151,7 +163,11 @@ func decodePairSelectionAnchor(data, permit []byte) (pairSelectionAnchorRecord, 
 	return anchor, nil
 }
 
-func readSelectionFile(directory int, name string, owner, mode uint32) (_ []byte, result error) {
+func readSelectionFile(directory int, name string, owner, mode uint32) ([]byte, error) {
+	return readSelectionFileFrom(directory, name, owner, mode, io.ReadAll)
+}
+
+func readSelectionFileFrom(directory int, name string, owner, mode uint32, read func(io.Reader) ([]byte, error)) (_ []byte, result error) {
 	file, initial, err := openSelectionFile(directory, name, owner, mode)
 	if err != nil {
 		return nil, err
@@ -160,7 +176,7 @@ func readSelectionFile(directory int, name string, owner, mode uint32) (_ []byte
 	if initial.Size <= 0 || initial.Size > pairSelectionLimit {
 		return nil, ErrUnsupported
 	}
-	data, err := io.ReadAll(io.LimitReader(file, pairSelectionLimit+1))
+	data, err := read(io.LimitReader(file, pairSelectionLimit+1))
 	if err != nil || int64(len(data)) != initial.Size || !selectionFileCurrent(directory, name, file, initial) {
 		return nil, ErrUnsupported
 	}
@@ -168,6 +184,10 @@ func readSelectionFile(directory int, name string, owner, mode uint32) (_ []byte
 }
 
 func openSelectionFile(directory int, name string, owner, mode uint32) (*os.File, unix.Stat_t, error) {
+	return openSelectionFileFrom(directory, name, owner, mode, unix.Open)
+}
+
+func openSelectionFileFrom(directory int, name string, owner, mode uint32, reopen func(string, int, uint32) (int, error)) (*os.File, unix.Stat_t, error) {
 	// Inspect the target before opening it to read. An O_PATH descriptor for
 	// a special file or symlink has no device, FIFO, or traversal effects.
 	probe, err := unix.Openat(directory, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -180,7 +200,7 @@ func openSelectionFile(directory int, name string, owner, mode uint32) (*os.File
 		return nil, unix.Stat_t{}, ErrUnsupported
 	}
 	reference := "/proc/self/fd/" + strconv.Itoa(probe)
-	fd, err := unix.Open(reference, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := reopen(reference, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	closeErr := unix.Close(probe)
 	if err != nil {
 		return nil, unix.Stat_t{}, ErrUnsupported

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -15,26 +16,40 @@ import (
 
 const helperExchangeTimeout = 5 * time.Second
 
+type helperSocketSetup struct {
+	socketpair      func(int, int, int) ([2]int, error)
+	peerCredentials func(int, int, int) (*unix.Ucred, error)
+	setOption       func(int, int, int, int) error
+	fileConn        func(*os.File) (*net.UnixConn, error)
+}
+
 // newHelperConnection creates a private packet channel. The child socket is
 // passed only to the verified helper and closed in the parent after launch.
 func newHelperConnection() (*net.UnixConn, *os.File, unix.Ucred, error) {
-	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	return newHelperConnectionWithSetup(helperSocketSetup{
+		socketpair: unix.Socketpair, peerCredentials: unix.GetsockoptUcred,
+		setOption: unix.SetsockoptInt, fileConn: helperUnixConn,
+	})
+}
+
+func newHelperConnectionWithSetup(setup helperSocketSetup) (*net.UnixConn, *os.File, unix.Ucred, error) {
+	pair, err := setup.socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, nil, unix.Ucred{}, err
 	}
 	parentFile := os.NewFile(uintptr(pair[0]), "quota-caller")
 	defer parentFile.Close()
 	childFile := os.NewFile(uintptr(pair[1]), "quota-helper")
-	parentIdentity, err := unix.GetsockoptUcred(pair[1], unix.SOL_SOCKET, unix.SO_PEERCRED)
+	parentIdentity, err := setup.peerCredentials(pair[1], unix.SOL_SOCKET, unix.SO_PEERCRED)
 	if err != nil {
 		return nil, nil, unix.Ucred{}, errors.Join(err, childFile.Close())
 	}
 	// Per-packet credentials identify the launched child and distinguish
 	// even a zero-length record from socket shutdown.
-	if err := unix.SetsockoptInt(pair[0], unix.SOL_SOCKET, unix.SO_PASSCRED, 1); err != nil {
+	if err := setup.setOption(pair[0], unix.SOL_SOCKET, unix.SO_PASSCRED, 1); err != nil {
 		return nil, nil, unix.Ucred{}, errors.Join(err, childFile.Close())
 	}
-	parent, err := helperUnixConn(parentFile)
+	parent, err := setup.fileConn(parentFile)
 	if err != nil {
 		return nil, nil, unix.Ucred{}, errors.Join(err, childFile.Close())
 	}
@@ -43,7 +58,11 @@ func newHelperConnection() (*net.UnixConn, *os.File, unix.Ucred, error) {
 
 // helperUnixConn returns a separately owned, pollable connection.
 func helperUnixConn(file *os.File) (*net.UnixConn, error) {
-	connection, err := net.FileConn(file)
+	return helperUnixConnWithConversion(file, net.FileConn)
+}
+
+func helperUnixConnWithConversion(file *os.File, convert func(*os.File) (net.Conn, error)) (*net.UnixConn, error) {
+	connection, err := convert(file)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +168,10 @@ func closeUnexpectedHelperRights(message *unix.SocketControlMessage) {
 }
 
 func sendHelperRequest(connection *net.UnixConn, directory *os.File) error {
+	return sendHelperRequestWithHandle(connection, directory, (*os.File).SyscallConn)
+}
+
+func sendHelperRequestWithHandle(connection *net.UnixConn, directory *os.File, openHandle func(*os.File) (syscall.RawConn, error)) error {
 	if directory == nil {
 		return errInvalidHelperFrame
 	}
@@ -159,7 +182,7 @@ func sendHelperRequest(connection *net.UnixConn, directory *os.File) error {
 	if !info.IsDir() {
 		return errInvalidHelperFrame
 	}
-	handle, err := directory.SyscallConn()
+	handle, err := openHandle(directory)
 	if err != nil {
 		return err
 	}
@@ -170,10 +193,14 @@ func sendHelperRequest(connection *net.UnixConn, directory *os.File) error {
 		request := encodeHelperRequest()
 		rights := unix.UnixRights(int(fd))
 		written, ancillary, err := connection.WriteMsgUnix(request[:], rights, nil)
-		sendErr = err
-		if err == nil && (written != len(request) || ancillary != len(rights)) {
-			sendErr = errInvalidHelperFrame
-		}
+		sendErr = validateHelperSend(written, ancillary, len(rights), err)
 	})
 	return errors.Join(handleErr, sendErr)
+}
+
+func validateHelperSend(written, ancillary, expectedAncillary int, err error) error {
+	if err == nil && (written != helperRequestSize || ancillary != expectedAncillary) {
+		return errInvalidHelperFrame
+	}
+	return err
 }
