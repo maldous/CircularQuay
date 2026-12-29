@@ -261,6 +261,53 @@ test('the Explore reader recovers a stale chapter and follows a present fragment
   assert.deepEqual(view.sources, []);
 });
 
+test('the Explore source link preserves an entity-shaped sequence in the repository path', async t => {
+  const view = browser(t, { html: explore, hash: '#doc=docs-architecture' });
+  const repository = documentation.repository;
+  view.beforeRestore(() => { documentation.repository = repository; });
+  const source = 'https://preview.example.invalid/owned/notes&amp;examples';
+  documentation.repository = `${source}.git/`;
+  await loadPageScript('explore');
+
+  const { document } = view;
+  await view.until(() => document.querySelector('#document-status').hidden);
+  assert.equal(document.querySelector('#repository-link').getAttribute('href'), `${source}/tree/feature%2Finitial-implementation`);
+  assert.equal(document.querySelector('.document-provenance a').getAttribute('href'),
+    `${source}/blob/feature%2Finitial-implementation/docs/architecture.md`);
+  assert.deepEqual(view.sources, []);
+});
+
+test('the Explore reader keeps local navigation when repository information is missing', async t => {
+  const view = browser(t, { html: explore, hash: '#doc=docs-architecture' });
+  const repository = Object.getOwnPropertyDescriptor(documentation, 'repository');
+  view.beforeRestore(() => { Object.defineProperty(documentation, 'repository', repository); });
+  delete documentation.repository;
+  await loadPageScript('explore');
+
+  const { document } = view;
+  const status = document.querySelector('#document-status');
+  const content = document.querySelector('#document-content');
+  await view.until(() => status.hidden);
+  assert.equal(content.querySelector('h1').textContent, 'Architecture and trust boundaries');
+  assert.equal(content.querySelector('.document-provenance a')?.getAttribute('href'), undefined);
+  assert.equal(content.querySelector('.document-provenance').textContent, 'Repository source unavailable for this snapshot.');
+  assert.equal(document.querySelector('#repository-link'), null);
+  const stamp = document.querySelector('.site-footer #revision-stamp');
+  const expected = `Local working-tree snapshot ${documentation.sourceFreezeManifestSha256.slice(0, 12)} · ${documentation.snapshotDate}`;
+  assert.equal(stamp?.textContent, expected);
+  assert.equal(stamp.classList.contains('visually-hidden'), false);
+  assert.equal(stamp.closest('[href]'), null);
+  assert.equal(stamp.parentElement.textContent, `Repository source unavailable. ${expected}`);
+  assert.match(document.querySelector('#rail-revision').textContent, /Local working-tree snapshot/);
+  assert.equal(document.querySelector('#mobile-topic-link').href, '/explore#group=how-it-works');
+  assert.match(content.querySelector('.part-navigation a').href, /^#doc=/);
+
+  visitExplore(view, '');
+  assert.equal(content.querySelector('h1').textContent, 'Explore CircularQuay');
+  assert.equal(document.querySelector('.site-footer #revision-stamp'), stamp);
+  assert.deepEqual(view.sources, []);
+});
+
 test('the Explore reader refuses an empty or incomplete documentation manifest', async t => {
   const view = browser(t, { html: explore, hash: '' });
   const documents = documentation.documents;

@@ -21,15 +21,23 @@ const withoutOuterSlashes = value => {
   return result;
 };
 const repositoryBase = () => {
-  const repository = String(documentation.repository || '');
+  const repository = String(documentation.repository || '').trim();
   const normalized = withoutGitSuffix(withoutTrailingSlash(repository));
-  return normalized.startsWith('http') ? normalized : `https://github.com/${withoutOuterSlashes(repository)}`;
+  if (normalized.startsWith('http')) return normalized;
+  const path = withoutOuterSlashes(repository);
+  return path ? `https://github.com/${path}` : '';
 };
 const snapshotId = () => String(documentation.sourceFreezeManifestSha256 || documentation.snapshotSha || documentation.snapshotHash || documentation.revision || 'local');
 const snapshotShort = () => snapshotId().slice(0, 12);
 const repositoryBranch = () => String(documentation.repositoryBranch || documentation.branch || documentation.sourceBranch || 'feature/initial-implementation');
-const sourceHref = item => `${repositoryBase()}/blob/${encodeURIComponent(repositoryBranch())}/${item.path}`;
 const docHref = item => `#doc=${encodeURIComponent(item.id)}&part=${encodeURIComponent(item.parts[0].id)}`;
+
+function documentProvenance(item) {
+  const repository = repositoryBase();
+  if (!repository) return '<p class="document-provenance">Repository source unavailable for this snapshot.</p>';
+  const href = `${repository}/blob/${encodeURIComponent(repositoryBranch())}/${item.path}`;
+  return `<p class="document-provenance"><a href="${escapeHtml(href)}" rel="noreferrer">Repository source (may differ from this local snapshot)</a></p>`;
+}
 
 function route() {
   const query = new URLSearchParams(location.hash.slice(1));
@@ -61,7 +69,7 @@ function renderContents(item, part) { contentsList.replaceChildren(); if (item.p
 function neighbors(item, part) { const entries = documentation.documents.flatMap(doc => doc.parts.map(chapter => ({ doc, chapter }))); const index = entries.findIndex(entry => entry.doc.id === item.id && entry.chapter.id === part.id); return [entries[index - 1], entries[index + 1]]; }
 function partNavigation(item, part) { const [previous, next] = neighbors(item, part); const link = (entry, label) => entry ? `<a href="#doc=${encodeURIComponent(entry.doc.id)}&part=${encodeURIComponent(entry.chapter.id)}">${label}: ${escapeHtml(entry.chapter.title)}</a>` : ''; return `<nav class="part-navigation" aria-label="Document navigation">${link(previous, 'Previous')}${link(next, 'Next')}</nav>`; }
 function scroll(anchor) { article.scrollTop = 0; if (anchor) requestAnimationFrame(() => content.querySelector(`#${CSS.escape(anchor)}`)?.scrollIntoView({ block: 'start', inline: 'nearest' })); }
-async function documentView(next, focus = false) { active = next; setMode('document'); renderRail(next.group, next.document); const group = next.group; const groupHref = `/explore#group=${encodeURIComponent(group?.id || '')}`; topicsBack.href = groupHref; mobileTopic.href = groupHref; mobileTopic.textContent = group?.title || 'Topic'; status.hidden = false; status.dataset.state = ''; status.textContent = 'Loading documentation…'; content.hidden = true; try { const loaded = await loadPart(next.document, next.part); if (active !== next) return; const title = (next.document.parts.length > 1 ? next.part.title : next.document.title).replaceAll('`', ''); content.innerHTML = `<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/explore">Explore</a><span aria-hidden="true">/</span><a href="${groupHref}">${escapeHtml(group?.title || 'Documentation')}</a><span aria-hidden="true">/</span><span>${escapeHtml(next.document.title)}</span></nav>${guideContents(next.document, next.part)}${recordNotice(next.document)}${loaded.html}`; if (!content.querySelector('h1')) content.insertAdjacentHTML('afterbegin', `<h1 tabindex="-1">${escapeHtml(title)}</h1>`); if (next.recovery) content.insertAdjacentHTML('afterbegin', '<p class="document-recovery" role="status">That document location was not found. Showing the nearest available document instead.</p>'); content.insertAdjacentHTML('beforeend', `<p class="document-provenance"><a href="${sourceHref(next.document)}" rel="noreferrer">Repository source (may differ from this local snapshot)</a></p>${partNavigation(next.document, next.part)}`); resetReader(); renderContents(next.document, next.part); scroll(next.anchor); if (focus) content.querySelector('h1, h2, h3, h4')?.focus({ preventScroll: true }); } catch (error) {
+async function documentView(next, focus = false) { active = next; setMode('document'); renderRail(next.group, next.document); const group = next.group; const groupHref = `/explore#group=${encodeURIComponent(group?.id || '')}`; topicsBack.href = groupHref; mobileTopic.href = groupHref; mobileTopic.textContent = group?.title || 'Topic'; status.hidden = false; status.dataset.state = ''; status.textContent = 'Loading documentation…'; content.hidden = true; try { const loaded = await loadPart(next.document, next.part); if (active !== next) return; const title = (next.document.parts.length > 1 ? next.part.title : next.document.title).replaceAll('`', ''); content.innerHTML = `<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/explore">Explore</a><span aria-hidden="true">/</span><a href="${groupHref}">${escapeHtml(group?.title || 'Documentation')}</a><span aria-hidden="true">/</span><span>${escapeHtml(next.document.title)}</span></nav>${guideContents(next.document, next.part)}${recordNotice(next.document)}${loaded.html}`; if (!content.querySelector('h1')) content.insertAdjacentHTML('afterbegin', `<h1 tabindex="-1">${escapeHtml(title)}</h1>`); if (next.recovery) content.insertAdjacentHTML('afterbegin', '<p class="document-recovery" role="status">That document location was not found. Showing the nearest available document instead.</p>'); content.insertAdjacentHTML('beforeend', `${documentProvenance(next.document)}${partNavigation(next.document, next.part)}`); resetReader(); renderContents(next.document, next.part); scroll(next.anchor); if (focus) content.querySelector('h1, h2, h3, h4')?.focus({ preventScroll: true }); } catch (error) {
   if (active !== next) return;
   status.hidden = false;
   status.dataset.state = 'error';
@@ -69,5 +77,25 @@ async function documentView(next, focus = false) { active = next; setMode('docum
   contentsList.replaceChildren();
 } }
 function render(focus = false) { const next = route(); if (next.type === 'home') home(); else if (next.type === 'group') groupOverview(next.group); else void documentView(next, focus); }
-function initialise() { if (!documentation?.documents?.length) throw new Error('Documentation manifest is empty.'); const assigned = new Set(navigationGroups.flatMap(group => group.documents)); if (assigned.size !== documentation.documents.length || documentation.documents.some(item => !assigned.has(item.id))) throw new Error('Documentation navigation is incomplete.'); document.querySelector('#rail-revision').textContent = `Local working-tree snapshot · ${documentation.snapshotDate} · ${snapshotShort()}`; document.querySelector('#revision-stamp').textContent = `Local working-tree snapshot ${snapshotShort()} · ${documentation.snapshotDate}`; document.querySelector('#repository-link').href = `${repositoryBase()}/tree/${encodeURIComponent(repositoryBranch())}`; addEventListener('hashchange', () => render(true)); render(false); }
+function initialise() {
+  if (!documentation?.documents?.length) throw new Error('Documentation manifest is empty.');
+  const assigned = new Set(navigationGroups.flatMap(group => group.documents));
+  if (assigned.size !== documentation.documents.length || documentation.documents.some(item => !assigned.has(item.id))) throw new Error('Documentation navigation is incomplete.');
+  document.querySelector('#rail-revision').textContent = `Local working-tree snapshot · ${documentation.snapshotDate} · ${snapshotShort()}`;
+  const revision = document.querySelector('#revision-stamp');
+  revision.textContent = `Local working-tree snapshot ${snapshotShort()} · ${documentation.snapshotDate}`;
+  const repository = repositoryBase();
+  const link = document.querySelector('#repository-link');
+  if (repository) {
+    link.href = `${repository}/tree/${encodeURIComponent(repositoryBranch())}`;
+  } else {
+    const note = document.createElement('span');
+    revision.classList.remove('visually-hidden');
+    note.append('Repository source unavailable. ', revision);
+    link.parentNode.append(note);
+    link.remove();
+  }
+  addEventListener('hashchange', () => render(true));
+  render(false);
+}
 initialise();
