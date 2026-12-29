@@ -98,7 +98,7 @@ export function runCli(module, args = [], { cwd, preload, timeout = 60_000, desc
 }
 
 
-export function assertCliPassed(result, message) {
+export function assertCliPassed(result, message = 'Expected a clean CLI exit') {
   assert.equal(result.error, undefined, message);
   assert.equal(result.closed, true, message);
   assert.equal(result.reaped, true, message);
