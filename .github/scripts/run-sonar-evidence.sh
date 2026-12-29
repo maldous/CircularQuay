@@ -869,7 +869,7 @@ if test -r "$state/scanner.token" && test -s "$evidence/report-task.raw.txt"; th
   jq -e --arg sha "$GITHUB_SHA" '.task.status == "SUCCESS" and (.task.analysisId | type == "string") and (.task.componentKey == "cq")' "$evidence/ce-task.json" >/dev/null 2>&1 || readback_fail "ce-task-contract"
   request installed-plugins '/api/plugins/installed'
   jq -e '[.plugins[] | select(.key == "python")] | length == 1 and .[0].version == "5.33-SNAPSHOT"' "$evidence/installed-plugins.json" >/dev/null 2>&1 || readback_fail "loaded-python-analyzer-contract"
-  jq -e '[.plugins[] | select(.key == "cxx")] | length == 1 and .[0].version == "2.3.1.1656"' "$evidence/installed-plugins.json" >/dev/null || readback_fail "loaded-cxx-analyzer-contract"
+  cxx_verify_loaded "$evidence/installed-plugins.json" "$evidence/scanner-cxx-analyzer.json" || readback_fail "loaded-cxx-analyzer-contract"
   grep -Fq 'Sensor CXX [cxx] (done)' "$evidence/scanner.log" || readback_fail "cxx-sensor-incomplete"
   grep -Fq 'Quality profile for cxx:' "$evidence/scanner.log" || readback_fail "cxx-quality-profile-unavailable"
   request current-analysis '/api/project_analyses/search?project=cq&ps=100'

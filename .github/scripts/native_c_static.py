@@ -77,7 +77,8 @@ def source_inputs(root):
 
 def git(root, *args):
     environment = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0",
-                   "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_NO_REPLACE_OBJECTS": "1"}
+                   "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+                   "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1"}
     return subprocess.check_output(
         ["/usr/bin/git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
         cwd=root, env=environment, stderr=subprocess.DEVNULL, timeout=10,
@@ -100,11 +101,17 @@ def checkout_identity(root, expected, inputs):
         if path in inputs or path.suffix in {".c", ".h"}:
             require(mode in {b"100644", b"100755"} and kind == b"blob", "tracked-source-type")
             require(path not in tracked, "duplicate-tracked-source")
-            tracked[path] = blob.decode("ascii")
-    actual = {path: hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest() for path, data in inputs.items()}
-    matches = tracked == actual
-    require(commit == expected and matches, "expected-source")
-    return {"commit": commit, "tree": tree, "expected_commit": expected, "inputs_match_checkout": matches,
+            object_id = blob.decode("ascii")
+            require(SHA.fullmatch(object_id) is not None, "tracked-source-blob")
+            tracked[path] = object_id
+    require(commit == expected and tracked.keys() == inputs.keys(), "expected-source")
+    for path, data in inputs.items():
+        object_id = tracked[path]
+        require(git(root, "cat-file", "-t", object_id) == b"blob\n", "tracked-source-type")
+        # The bounded checkout read is the size limit for the tracked blob.
+        require(git(root, "cat-file", "-s", object_id) == f"{len(data)}\n".encode("ascii"), "expected-source")
+        require(git(root, "cat-file", "blob", object_id) == data, "expected-source")
+    return {"commit": commit, "tree": tree, "expected_commit": expected, "inputs_match_checkout": True,
             "files_sha256": {str(path): sha(data) for path, data in inputs.items()}}
 
 

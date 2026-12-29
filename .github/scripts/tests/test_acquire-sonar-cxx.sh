@@ -98,3 +98,31 @@ cxx_acquire "$fixture/accepted" 13 "$digest"
 [[ "$(stat -c %a:%h -- "$fixture/accepted/$cxx_jar")" == 600:1 ]]
 [[ ! -e "$fixture/accepted/.incomplete" ]]
 printf 'Sonar-CXX offline acquisition fixtures passed\n'
+
+plugins="$fixture/installed.json"
+cache="$fixture/cache.json"
+cat > "$plugins" <<'JSON'
+{"plugins":[{"key":"python"},{"key":"cxx","version":"2.3.1 (build 1656)",
+  "filename":"sonar-cxx-plugin-2.3.1.1656.jar","type":"EXTERNAL","editionBundled":false,
+  "implementationBuild":"181d356c94020f92a8d940ba4243b3eafd4cabf7",
+  "hash":"9d3c89ea79ab897c29e395d5b7e5e942"}]}
+JSON
+jq -n --arg digest "$cxx_sha256" '{
+  expected_sha256: $digest, scanner_cached_cxx_analyzers: [
+    {sha256: $digest, path: "cache/9d3c89ea79ab897c29e395d5b7e5e942/sonar-cxx-plugin.jar"}
+  ]
+}' > "$cache"
+cxx_verify_loaded "$plugins" "$cache"
+for change in '.plugins |= .[:1]' '.plugins += [.plugins[1]]' '.plugins[1].version = "2.3.1.1656"' \
+  '.plugins[1].filename = "other.jar"' '.plugins[1].type = "BUNDLED"' '.plugins[1].editionBundled = true' \
+  'del(.plugins[1].implementationBuild)' '.plugins[1].hash = "different"' '.,.'; do
+  jq "$change" "$plugins" > "$fixture/invalid"
+  must_refuse cxx_verify_loaded "$fixture/invalid" "$cache"
+done
+for change in '.expected_sha256 = "wrong"' '.scanner_cached_cxx_analyzers |= . + .' \
+  '.scanner_cached_cxx_analyzers[0].path = "cache/other/sonar-cxx-plugin.jar"' \
+  '.scanner_cached_cxx_analyzers[0].sha256 = "different"' '.,.'; do
+  jq "$change" "$cache" > "$fixture/invalid"
+  must_refuse cxx_verify_loaded "$plugins" "$fixture/invalid"
+done
+printf 'Sonar-CXX installed and cached analyzer fixtures passed\n'

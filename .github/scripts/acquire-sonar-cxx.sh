@@ -6,6 +6,28 @@ readonly cxx_release_url="https://github.com/SonarOpenCommunity/sonar-cxx/releas
 readonly cxx_bytes=12382500
 readonly cxx_sha256=b64327bf680a9fe4a04bb04f13ecbe679f4611c6908ec9eb0df027229d183a8a
 
+# Sonar reports the manifest display version here, distinct from the package
+# version in the filename. The registry hash identifies the cache directory.
+# Only the pinned SHA-256 authenticates the bytes at the server and scanner.
+cxx_verify_loaded() {
+  jq -es --arg jar "$cxx_jar" --arg digest "$cxx_sha256" --slurpfile scanner "$2" '
+    [.[0].plugins[] | select(.key == "cxx")] as $plugins
+    | $plugins[0] as $plugin
+    | length == 1 and (.[0].plugins | type == "array")
+      and ($plugins | length == 1)
+      and $plugin.version == "2.3.1 (build 1656)"
+      and $plugin.filename == $jar
+      and $plugin.implementationBuild == "181d356c94020f92a8d940ba4243b3eafd4cabf7"
+      and $plugin.type == "EXTERNAL" and $plugin.editionBundled == false
+      and $plugin.hash == "9d3c89ea79ab897c29e395d5b7e5e942"
+      and ($scanner | length == 1)
+      and $scanner[0].expected_sha256 == $digest
+      and $scanner[0].scanner_cached_cxx_analyzers == [
+        {path: ("cache/" + $plugin.hash + "/sonar-cxx-plugin.jar"), sha256: $digest}
+      ]
+  ' "$1" >/dev/null
+}
+
 cxx_request() {
   curl --disable --proto '=https' --max-redirs 0 --connect-timeout 15 --max-time 90 \
     --max-filesize "$cxx_bytes" --fail --silent --write-out '%{http_code} %{redirect_url}' \

@@ -1,7 +1,6 @@
 """Exercise static-analysis accounting using owned bytes and inert tool replies."""
 
 from contextlib import redirect_stderr
-import hashlib
 import importlib.util
 import io
 import json
@@ -49,20 +48,39 @@ class NativeCStaticTests(unittest.TestCase):
             target.parent.mkdir(exist_ok=True, parents=True)
             target.write_bytes(value)
 
+    def object_ids(self):
+        return {path: f"{index:040x}" for index, path in enumerate(self.inputs, start=1)}
+
     def tree_entries(self):
         output = []
-        for path, value in self.inputs.items():
-            blob = hashlib.sha1(f"blob {len(value)}\0".encode() + value).hexdigest()
+        for path, blob in self.object_ids().items():
             output.append(f"100644 blob {blob}\t{path}\0".encode())
         output.append(b"100644 blob " + b"c" * 40 + b"\ttools/quota-helper/README.md\0")
         return b"".join(output)
 
-    def identity_inputs(self, *, root=None, commit=COMMIT, tree=TREE, entries=None):
+    def identity_inputs(self, *, root=None, commit=COMMIT, tree=TREE, entries=None, blob_reads=None):
         if root is None:
             root = self.root
         if entries is None:
             entries = self.tree_entries()
-        return [os.fsencode(root) + b"\n", f"{commit}\n{tree}\n".encode(), entries]
+        outputs = {
+            ("rev-parse", "--show-toplevel"): os.fsencode(root) + b"\n",
+            ("rev-parse", "HEAD", "HEAD^{tree}"): f"{commit}\n{tree}\n".encode(),
+            ("ls-tree", "-rz", commit, "--", str(native.HELPER), str(native.MODULE), str(native.ORCHESTRATION)): entries,
+        }
+        for path, blob in self.object_ids().items():
+            content = self.inputs[path]
+            outputs[("cat-file", "-t", blob)] = b"blob\n"
+            outputs[("cat-file", "-s", blob)] = f"{len(content)}\n".encode("ascii")
+            outputs[("cat-file", "blob", blob)] = content
+        if blob_reads is not None:
+            outputs.update(blob_reads)
+
+        def fixture(checkout, *arguments):
+            self.assertEqual(checkout, self.root)
+            return outputs[arguments]
+
+        return fixture
 
     def test_read_regular_owns_descriptor_and_name(self):
         file = self.root / native.MAIN
@@ -121,22 +139,39 @@ class NativeCStaticTests(unittest.TestCase):
 
     def test_checkout_uses_exact_commit_and_every_registered_blob(self):
         entries = self.tree_entries()
-        with patch.object(native, "git", side_effect=self.identity_inputs()):
+        with patch.object(native, "git", side_effect=self.identity_inputs()) as git:
             identity = native.checkout_identity(self.root, COMMIT, self.inputs)
         self.assertTrue(identity["inputs_match_checkout"])
         self.assertEqual(identity["files_sha256"], {str(p): native.sha(v) for p, v in self.inputs.items()})
+        self.assertEqual([call.args[1:] for call in git.call_args_list if call.args[1] == "cat-file"], [
+            ("cat-file", mode, blob) for blob in self.object_ids().values() for mode in ("-t", "-s", "blob")
+        ])
+        blob = self.object_ids()[native.MAIN]
         for kwargs, expected, error in (
             ({"root": self.workspace}, COMMIT, "checkout-root"),
             ({"tree": "wrong"}, COMMIT, "checkout-identity"),
             ({"entries": b"x" * (native.MAX_FILE + 1)}, COMMIT, "checkout-inventory"),
             ({"entries": entries.replace(b"100644 blob", b"120000 blob", 1)}, COMMIT, "tracked-source-type"),
+            ({"entries": entries.replace(blob.encode("ascii"), b"z" * 40)}, COMMIT, "tracked-source-blob"),
             ({"entries": entries + entries}, COMMIT, "duplicate-tracked-source"),
             ({"entries": b""}, COMMIT, "expected-source"),
             ({}, "f" * 40, "expected-source"),
+            ({"blob_reads": {("cat-file", "-t", blob): b"tag\n"}}, COMMIT, "tracked-source-type"),
+            ({"blob_reads": {("cat-file", "blob", blob): b"other C source\n"}}, COMMIT, "expected-source"),
         ):
             with self.subTest(error=error), patch.object(native, "git", side_effect=self.identity_inputs(**kwargs)):
                 with self.assertRaisesRegex(native.Refused, error):
                     native.checkout_identity(self.root, expected, self.inputs)
+
+    def test_checkout_refuses_oversized_tracked_blob_before_read(self):
+        blob = self.object_ids()[native.MAIN]
+        fixture = self.identity_inputs(blob_reads={
+            ("cat-file", "-s", blob): f"{native.MAX_FILE + 1}\n".encode("ascii"),
+        })
+        with patch.object(native, "git", side_effect=fixture) as git:
+            with self.assertRaisesRegex(native.Refused, "expected-source"):
+                native.checkout_identity(self.root, COMMIT, self.inputs)
+        self.assertEqual(git.call_args.args, (self.root, "cat-file", "-s", blob))
 
     def test_subprocess_adapter_arguments_are_fixed(self):
         with patch.object(native.subprocess, "check_output", return_value=b"owned\n") as process:
@@ -145,6 +180,7 @@ class NativeCStaticTests(unittest.TestCase):
         self.assertEqual(args[0], ["/usr/bin/git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "rev-parse", "HEAD"])
         self.assertEqual(kwargs["cwd"], self.root)
         self.assertEqual(kwargs["env"]["GIT_NO_REPLACE_OBJECTS"], "1")
+        self.assertEqual(kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
         self.assertEqual(kwargs["timeout"], 10)
 
         def compiler_fixture(command, **options):
@@ -215,7 +251,7 @@ class NativeCStaticTests(unittest.TestCase):
         def tools(name):
             return Path(f"/not-executed/{name}"), {"version": VERSION, "sha256": "c" * 64}
 
-        with patch.object(native, "git", side_effect=self.identity_inputs() * 2), patch.object(native, "tool", side_effect=tools), patch.object(native, "execute", self.compiler_fixture()):
+        with patch.object(native, "git", side_effect=self.identity_inputs()), patch.object(native, "tool", side_effect=tools), patch.object(native, "execute", self.compiler_fixture()):
             native.analyze(self.root, self.output, COMMIT, receipt)
         checks = receipt["checks"]
         self.assertEqual(len(checks), 8)
