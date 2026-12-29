@@ -31,10 +31,17 @@ with independent byte and inode accounting. Project quotas cannot qualify it.
 ## Caller contract
 
 The direct parent creates a private Linux `AF_UNIX` `SOCK_SEQPACKET` socketpair
-and retains its endpoint. Start the authenticated binary with no arguments,
-an empty environment and no unrelated inherited descriptors. Reserve descriptor
-3 for the verified executable handle and pass the connected endpoint as 4.
-The helper closes descriptor 3 and all descriptors above 4 before reading.
+and retains its endpoint. Start the authenticated binary with no arguments
+and an empty environment. Reserve descriptor 3 for the verified executable
+handle and pass the connected endpoint as 4. The parent must set close-on-exec
+on unrelated descriptors and provide safe standard streams.
+
+At startup, after exec and dynamic loading, the helper closes descriptor 3
+and all descriptors above 4 before receiving a request. This protects the
+request handler. Descriptors lacking close-on-exec can still be inherited
+during exec and remain visible to the loader and early initialization code.
+The startup test verifies closure before intake only.
+
 The parent must bound execution time, reap the child and verify its exit status.
 The helper has a five-second alarm. It accepts one packet and exits. There is
 no socket pathname, listener, background process or protocol negotiation.
