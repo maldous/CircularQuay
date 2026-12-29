@@ -4,12 +4,11 @@ package quota
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -88,29 +87,96 @@ func nativeBoundaryXattrReader(t *testing.T, result string, sentinel error) func
 	}
 }
 
-func TestNativeBoundaryContractQuotaABIAndErrnoWithoutSyscall(t *testing.T) {
-	for _, errno := range []syscall.Errno{0, syscall.EPERM} {
-		var metadata quotaStatV
-		calls := 0
-		invoke := func(directory, command, id int, address unsafe.Pointer) syscall.Errno {
-			calls++
-			nativeBoundaryABIArguments(t, directory, command, id)
-			if address != unsafe.Pointer(&metadata) {
-				t.Fatal("quota ABI metadata address changed")
-			}
-			return errno
-		}
-		err := quotaControlWith(17, qXGetQStatV, 23, unsafe.Pointer(&metadata), invoke)
-		if calls != 1 || (errno == 0 && err != nil) || (errno != 0 && !errors.Is(err, errno)) {
-			t.Fatal("quota errno mapping did not retain success/refusal distinction")
-		}
+func TestNativeProviderDoesNotReadAfterIdentityRefusal(t *testing.T) {
+	provider := Native().(nativeProvider)
+	path := filepath.Join(t.TempDir(), "missing")
+	status, err := provider.statusWithPairedReader(path, func() error { return ErrPrivileged }, failQuotaRead(t))
+	if status != (Status{}) || err != ErrPrivileged {
+		t.Fatalf("quota status = %#v, %v; want identity refusal before directory admission", status, err)
 	}
 }
 
-func nativeBoundaryABIArguments(t *testing.T, directory, command, id int) {
+func TestNativeProviderRefusesUnsafeDirectories(t *testing.T) {
+	dir := t.TempDir()
+	subdir := filepath.Join(dir, "child")
+	if err := os.Mkdir(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	nonprivate := t.TempDir()
+	if err := os.Chmod(nonprivate, 0750); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ name, path string }{
+		{"relative", "relative"},
+		{"missing", filepath.Join(dir, "missing")},
+		{"file", file},
+		{"nonprivate", nonprivate},
+		{"symbolic path", link},
+		{"symbolic ancestor", filepath.Join(link, "child")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			provider := Native().(nativeProvider)
+			status, err := provider.statusWithPairedReader(test.path, func() error { return nil }, failQuotaRead(t))
+			if status != (Status{}) || err != ErrUnsupported {
+				t.Fatalf("quota status = %#v, %v; want directory refusal", status, err)
+			}
+		})
+	}
+}
+
+func failQuotaRead(t *testing.T) func(context.Context, *os.File) (Status, error) {
 	t.Helper()
-	if directory != 17 || command != qXGetQStatV || id != 23 {
-		t.Fatal("quota ABI invocation changed")
+	return func(context.Context, *os.File) (Status, error) {
+		t.Fatal("denied quota request reached the reader")
+		return Status{}, nil
+	}
+}
+
+func TestNativeProviderPreservesCancellation(t *testing.T) {
+	t.Run("before identity", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		provider := NativeContext(ctx).(nativeProvider)
+		status, err := provider.statusWithPairedReader(t.TempDir(), func() error {
+			t.Fatal("canceled quota check admitted the identity")
+			return nil
+		}, failQuotaRead(t))
+		assertCanceledQuotaStatus(t, status, err)
+	})
+	t.Run("after identity", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		provider := NativeContext(ctx).(nativeProvider)
+		status, err := provider.statusWithPairedReader(filepath.Join(t.TempDir(), "missing"), func() error {
+			cancel()
+			return nil
+		}, failQuotaRead(t))
+		assertCanceledQuotaStatus(t, status, err)
+	})
+	t.Run("after read", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		provider := NativeContext(ctx).(nativeProvider)
+		status, err := provider.statusWithPairedReader(t.TempDir(), func() error { return nil }, func(context.Context, *os.File) (Status, error) {
+			cancel()
+			return Status{UserEnforced: true, HardBytes: 1024}, nil
+		})
+		assertCanceledQuotaStatus(t, status, err)
+	})
+}
+
+func assertCanceledQuotaStatus(t *testing.T, status Status, err error) {
+	t.Helper()
+	if status != (Status{}) || err != context.Canceled {
+		t.Fatalf("canceled quota status = %#v, %v; want no counters and cancellation", status, err)
 	}
 }
 

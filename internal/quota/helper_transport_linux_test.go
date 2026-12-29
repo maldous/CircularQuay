@@ -61,29 +61,34 @@ func TestHelperTransportRejectsInvalidReplyPacket(t *testing.T) {
 func TestHelperTransportRequiresPeerToFinishAfterReply(t *testing.T) {
 	for _, name := range []string{"one reply", "extra packet", "empty extra packet"} {
 		t.Run(name, func(t *testing.T) {
-			caller, helper, peer := helperTransportFixture(t)
-			directory := openTransportDirectory(t)
-			reply, err := encodeHelperResponse(Status{UserEnforced: true}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeTransportReply(t, helper, reply[:], nil)
-			switch name {
-			case "extra packet":
-				writeTransportReply(t, helper, []byte{1}, nil)
-			case "empty extra packet":
-				writeTransportReply(t, helper, nil, nil)
-			}
-			finishTransportReply(t, helper)
-			got, err := exchangeHelperRequest(context.Background(), caller, directory, peer)
-			if name == "one reply" {
-				if err != nil || got != reply {
-					t.Fatalf("reply = %x, %v", got, err)
-				}
-			} else if got != ([helperResponseSize]byte{}) || !errors.Is(err, errInvalidHelperFrame) {
-				t.Fatalf("unexpected extra data result = %x, %v", got, err)
-			}
+			checkTransportCompletion(t, name)
 		})
+	}
+}
+
+func checkTransportCompletion(t *testing.T, name string) {
+	t.Helper()
+	caller, helper, peer := helperTransportFixture(t)
+	directory := openTransportDirectory(t)
+	reply, err := encodeHelperResponse(Status{UserEnforced: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTransportReply(t, helper, reply[:], nil)
+	switch name {
+	case "extra packet":
+		writeTransportReply(t, helper, []byte{1}, nil)
+	case "empty extra packet":
+		writeTransportReply(t, helper, nil, nil)
+	}
+	finishTransportReply(t, helper)
+	got, err := exchangeHelperRequest(context.Background(), caller, directory, peer)
+	if name == "one reply" {
+		if err != nil || got != reply {
+			t.Fatalf("reply = %x, %v", got, err)
+		}
+	} else if got != ([helperResponseSize]byte{}) || !errors.Is(err, errInvalidHelperFrame) {
+		t.Fatalf("unexpected extra data result = %x, %v", got, err)
 	}
 }
 

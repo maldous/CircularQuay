@@ -3,37 +3,28 @@
 package quota
 
 import (
+	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
-	"unsafe"
 
+	"github.com/maldous/CircularQuay/internal/platform"
 	"golang.org/x/sys/unix"
 )
 
 const (
-	// Linux QCMD packs the operation above the low byte holding the quota type.
-	quotaCommandShift = 8
-	quotaTypeUser     = 0
-	qXGetQuota        = 0x5803<<quotaCommandShift | quotaTypeUser
-	qXGetQStatV       = 0x5808<<quotaCommandShift | quotaTypeUser
-
-	fsQuotaUserAccount  = 1 << 0
-	fsQuotaUserEnforced = 1 << 1
-	fsUserQuota         = 1 << 0
-	quotaStatusVersion  = 1
-	diskQuotaVersion    = 1
-	quotaBlockBytes     = 512
-	capSysAdmin         = 21
-	capSysResource      = 24
+	capSysAdmin    = 21
+	capSysResource = 24
 )
 
-// Native obtains enforcement information using quotactl_fd(2), attached to
-// the target directory descriptor. Q_XGETQSTATV supplies the enforcement bit;
-// Q_XGETQUOTA supplies hard limits and current use for the current UID.
-func Native() Provider { return nativeProvider{} }
+// Native obtains enforcement and counters for the current UID through the
+// authenticated, read-only quota helper.
+func Native() Provider { return NativeContext(context.Background()) }
+
+// NativeContext binds the native quota check to the caller's context.
+func NativeContext(ctx context.Context) Provider { return nativeProvider{ctx: ctx} }
 
 // ValidateFetchIdentity rejects identities that can bypass hard quota limits.
 // It reads only the calling process's non-secret capability metadata.
@@ -82,6 +73,9 @@ func validateIdentity(realUID, effectiveUID int, status []byte) error {
 	if realUID == 0 || effectiveUID == 0 || realUID != effectiveUID {
 		return ErrPrivileged
 	}
+	if realUID < 0 || uint64(realUID) > uint64(^uint32(0)) {
+		return ErrUnsupported
+	}
 	sets, ok := capabilitySets(status)
 	if !ok || sets&dangerousCapabilityMask() != 0 {
 		return ErrPrivileged
@@ -95,20 +89,23 @@ func dangerousCapabilityMask() uint64 {
 
 func capabilitySets(status []byte) (uint64, bool) {
 	var sets uint64
-	found := 0
+	seen := make(map[string]struct{}, 4)
 	for _, line := range strings.Split(string(status), "\n") {
 		name, value, ok := strings.Cut(line, ":\t")
 		if !ok || !capabilitySetName(name) {
 			continue
+		}
+		if _, duplicate := seen[name]; duplicate {
+			return 0, false
 		}
 		parsed, err := strconv.ParseUint(strings.TrimSpace(value), 16, 64)
 		if err != nil {
 			return 0, false
 		}
 		sets |= parsed
-		found++
+		seen[name] = struct{}{}
 	}
-	return sets, found == 4
+	return sets, len(seen) == 4
 }
 
 func capabilitySetName(name string) bool {
@@ -131,144 +128,75 @@ func fileCapabilityWith(path string, get func(string, string, []byte) (int, erro
 	return data[:size], nil
 }
 
-type nativeProvider struct{}
+type nativeProvider struct{ ctx context.Context }
 
-func (nativeProvider) Status(path string) (Status, error) {
-	directory, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return Status{}, ErrUnsupported
-	}
-	defer unix.Close(directory)
-	return statusForDirectory(directory)
+func (provider nativeProvider) Status(path string) (Status, error) {
+	return provider.statusWithPairedReader(path, ValidateFetchIdentity, readPairedQuota)
 }
 
-func statusForDirectory(directory int) (Status, error) {
-	return statusForDirectoryWithIdentity(directory, os.Getuid(), os.Geteuid(), quotaControl)
-}
-
-type quotaControlFunc func(int, int, int, unsafe.Pointer) error
-
-func statusForDirectoryWithControl(directory int, control quotaControlFunc) (Status, error) {
-	return statusForDirectoryWithIdentity(directory, os.Getuid(), os.Geteuid(), control)
-}
-
-func statusForDirectoryWithIdentity(directory, realUID, effectiveUID int, control quotaControlFunc) (Status, error) {
-	if realUID != effectiveUID {
-		return Status{}, ErrPrivileged
-	}
-	quotaID, err := quotaUserID(effectiveUID)
-	if err != nil {
+func (provider nativeProvider) statusWithPairedReader(path string, validateIdentity func() error, read func(context.Context, *os.File) (Status, error)) (Status, error) {
+	ctx := provider.ctx
+	if err := ctx.Err(); err != nil {
 		return Status{}, err
 	}
-	stat := quotaStatV{Version: quotaStatusVersion}
-	if err = control(directory, qXGetQStatV, 0, unsafe.Pointer(&stat)); err != nil || stat.Version != quotaStatusVersion {
-		return Status{}, ErrUnsupported
+	if err := validateIdentity(); err != nil {
+		return Status{}, err
 	}
-	if stat.Flags&fsQuotaUserAccount == 0 || stat.Flags&fsQuotaUserEnforced == 0 {
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
+	directory, err := openQuotaDirectory(path)
+	if err != nil {
+		return pairedQuotaResult(ctx, Status{}, err)
+	}
+	defer directory.Close()
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
+	status, err := read(ctx, directory)
+	return pairedQuotaResult(ctx, status, err)
+}
+
+func openQuotaDirectory(path string) (*os.File, error) {
+	if !filepath.IsAbs(path) {
+		return nil, ErrUnsupported
+	}
+	before, err := os.Lstat(path)
+	if err != nil || platform.ValidatePrivateDirectory(path) != nil {
+		return nil, ErrUnsupported
+	}
+	// Reject symlinks in every component during the actual open, including
+	// any alias introduced since the private-directory check.
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err != nil {
+		return nil, ErrUnsupported
+	}
+	directory := os.NewFile(uintptr(fd), path)
+	opened, err := directory.Stat()
+	if err != nil || !os.SameFile(before, opened) || before.Mode() != opened.Mode() {
+		_ = directory.Close()
+		return nil, ErrUnsupported
+	}
+	return directory, nil
+}
+
+func pairedQuotaResult(ctx context.Context, status Status, err error) (Status, error) {
+	if canceled := ctx.Err(); canceled != nil {
+		return Status{}, canceled
+	}
+	switch {
+	case errors.Is(err, ErrUnenforced):
 		return Status{}, ErrUnenforced
-	}
-	var disk diskQuota
-	if err = control(directory, qXGetQuota, int(quotaID), unsafe.Pointer(&disk)); err != nil ||
-		disk.Version != diskQuotaVersion || disk.Flags != fsUserQuota || disk.ID != quotaID {
+	case errors.Is(err, ErrPrivileged):
+		return Status{}, ErrPrivileged
+	case err != nil:
 		return Status{}, ErrUnsupported
+	case !status.UserEnforced:
+		return Status{}, ErrUnenforced
+	default:
+		return status, nil
 	}
-	return Status{
-		HardBytes:    blocksToBytes(disk.BlockHardLimit),
-		UsedBytes:    blocksToBytes(disk.BlockCount),
-		HardInodes:   disk.InodeHardLimit,
-		UsedInodes:   disk.InodeCount,
-		UserEnforced: true,
-	}, nil
-}
-
-// quotaUserID validates the kernel ABI's unsigned 32-bit account field before
-// converting the process identity. An unrepresentable identity cannot safely
-// be queried, so quota enforcement remains unproven.
-func quotaUserID(uid int) (uint32, error) {
-	if uid < 0 || uint64(uid) > uint64(^uint32(0)) {
-		return 0, ErrUnsupported
-	}
-	return uint32(uid), nil
-}
-
-func quotaControl(directory, command, id int, address unsafe.Pointer) error {
-	return quotaControlWith(directory, command, id, address, quotaSyscall)
-}
-
-func quotaSyscall(directory, command, id int, address unsafe.Pointer) syscall.Errno {
-	_, _, errno := unix.Syscall6(unix.SYS_QUOTACTL_FD, uintptr(directory), uintptr(command), uintptr(id), uintptr(address), 0, 0)
-	return errno
-}
-
-// quotaControlWith isolates ABI result handling without replacing process-wide
-// syscall state. Only quotaControl supplies the actual native operation.
-func quotaControlWith(directory, command, id int, address unsafe.Pointer, invoke func(int, int, int, unsafe.Pointer) syscall.Errno) error {
-	errno := invoke(directory, command, id, address)
-	if errno != 0 {
-		return errno
-	}
-	return nil
-}
-
-func blocksToBytes(blocks uint64) uint64 {
-	if blocks > ^uint64(0)/quotaBlockBytes {
-		return ^uint64(0)
-	}
-	return blocks * quotaBlockBytes
-}
-
-type quotaFileStatV struct {
-	Inode   uint64
-	Blocks  uint64
-	Extents uint32
-	Padding uint32
-}
-
-// quotaStatV matches struct fs_quota_statv from linux/dqblk_xfs.h.
-type quotaStatV struct {
-	Version      int8
-	Padding1     uint8
-	Flags        uint16
-	InCore       uint32
-	User         quotaFileStatV
-	Group        quotaFileStatV
-	Project      quotaFileStatV
-	BlockTimer   int32
-	InodeTimer   int32
-	RTBlockTimer int32
-	BlockWarn    uint16
-	InodeWarn    uint16
-	RTBlockWarn  uint16
-	Padding3     uint16
-	Padding4     uint32
-	Padding2     [7]uint64
-}
-
-// diskQuota matches fs_disk_quota_t from linux/dqblk_xfs.h.
-type diskQuota struct {
-	Version         int8
-	Flags           int8
-	FieldMask       uint16
-	ID              uint32
-	BlockHardLimit  uint64
-	BlockSoftLimit  uint64
-	InodeHardLimit  uint64
-	InodeSoftLimit  uint64
-	BlockCount      uint64
-	InodeCount      uint64
-	InodeTimer      int32
-	BlockTimer      int32
-	InodeWarnings   uint16
-	BlockWarnings   uint16
-	InodeTimerHigh  int8
-	BlockTimerHigh  int8
-	RTTimerHigh     int8
-	Padding2        int8
-	RTBlockHard     uint64
-	RTBlockSoft     uint64
-	RTBlockCount    uint64
-	RTBlockTimer    int32
-	RTBlockWarnings uint16
-	Padding3        int16
-	Padding4        [8]byte
 }

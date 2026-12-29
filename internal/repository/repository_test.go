@@ -693,7 +693,7 @@ func requireRejectedFetch(t *testing.T, repo model.Repository, name string) {
 }
 
 func syntheticFetchOperations() fetchOperations {
-	operations := nativeFetchOperations()
+	operations := nativeFetchOperations(context.Background())
 	operations.validateIdentity = func() error { return nil }
 	operations.assertQuota = func(string) error { return nil }
 	return operations

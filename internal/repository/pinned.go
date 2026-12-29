@@ -22,7 +22,7 @@ func FetchPinned(ctx context.Context, repo model.Repository, expectedCommit stri
 	if err != nil {
 		return "", err
 	}
-	return s.fetch(ctx, pinnedFetchOperations(nativeFetchOperations(), expectedCommit))
+	return s.fetch(ctx, pinnedFetchOperations(nativeFetchOperations(ctx), expectedCommit))
 }
 
 func pinnedFetchOperations(operations fetchOperations, expectedCommit string) fetchOperations {

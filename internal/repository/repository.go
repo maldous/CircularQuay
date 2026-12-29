@@ -59,13 +59,13 @@ func Fetch(ctx context.Context, repo model.Repository) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return s.fetch(ctx, nativeFetchOperations())
+	return s.fetch(ctx, nativeFetchOperations(ctx))
 }
 
-func nativeFetchOperations() fetchOperations {
+func nativeFetchOperations(ctx context.Context) fetchOperations {
 	return fetchOperations{
 		validateIdentity: quota.ValidateFetchIdentity,
-		assertQuota:      assertRepositoryQuota,
+		assertQuota:      func(directory string) error { return assertRepositoryQuota(ctx, directory) },
 		prepareTemporary: prepareFetchTemporary,
 		candidate: func(ctx context.Context, s *store) (string, error) {
 			return s.fetchCandidate(ctx)
@@ -106,9 +106,9 @@ func (s *store) fetch(ctx context.Context, operations fetchOperations) (string, 
 	return s.acceptCandidate(ctx, previous, commit)
 }
 
-func assertRepositoryQuota(directory string) error {
+func assertRepositoryQuota(ctx context.Context, directory string) error {
 	return assertRepositoryQuotaWith(directory, func(directory string, limits quota.Limits) error {
-		return quota.Check(quota.Native(), directory, limits)
+		return quota.Check(quota.NativeContext(ctx), directory, limits)
 	})
 }
 

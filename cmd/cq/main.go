@@ -9,10 +9,11 @@ import (
 	"syscall"
 
 	"github.com/maldous/CircularQuay/internal/cli"
+	"github.com/maldous/CircularQuay/internal/quota"
 )
 
 func main() {
-	ctx, cancel := rootSignalNotifyContext(context.Background())
+	ctx, cancel := rootSignalNotifyContext(quota.PrepareNative(context.Background()))
 	defer cancel()
 	os.Exit(cli.Runner{}.Run(ctx, os.Args[1:]))
 }

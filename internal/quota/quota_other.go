@@ -2,6 +2,14 @@
 
 package quota
 
+import "context"
+
+// PrepareNative leaves other hosts untouched.
+func PrepareNative(ctx context.Context) context.Context { return ctx }
+
+// NativeContext preserves the unsupported result outside Linux.
+func NativeContext(context.Context) Provider { return Native() }
+
 // Native reports unsupported where the kernel cannot provide the Linux
 // descriptor-bound proof used by fetch. Fetch therefore fails closed.
 func Native() Provider { return unsupportedProvider{} }

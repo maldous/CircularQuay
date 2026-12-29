@@ -27,19 +27,16 @@ func newHelperConnection() (*net.UnixConn, *os.File, unix.Ucred, error) {
 	childFile := os.NewFile(uintptr(pair[1]), "quota-helper")
 	parentIdentity, err := unix.GetsockoptUcred(pair[1], unix.SOL_SOCKET, unix.SO_PEERCRED)
 	if err != nil {
-		childFile.Close()
-		return nil, nil, unix.Ucred{}, err
+		return nil, nil, unix.Ucred{}, errors.Join(err, childFile.Close())
 	}
 	// Per-packet credentials identify the launched child and distinguish
 	// even a zero-length record from socket shutdown.
 	if err := unix.SetsockoptInt(pair[0], unix.SOL_SOCKET, unix.SO_PASSCRED, 1); err != nil {
-		childFile.Close()
-		return nil, nil, unix.Ucred{}, err
+		return nil, nil, unix.Ucred{}, errors.Join(err, childFile.Close())
 	}
 	parent, err := helperUnixConn(parentFile)
 	if err != nil {
-		childFile.Close()
-		return nil, nil, unix.Ucred{}, err
+		return nil, nil, unix.Ucred{}, errors.Join(err, childFile.Close())
 	}
 	return parent, childFile, *parentIdentity, nil
 }
@@ -52,8 +49,7 @@ func helperUnixConn(file *os.File) (*net.UnixConn, error) {
 	}
 	unixConnection, ok := connection.(*net.UnixConn)
 	if !ok {
-		connection.Close()
-		return nil, errInvalidHelperFrame
+		return nil, errors.Join(errInvalidHelperFrame, connection.Close())
 	}
 	return unixConnection, nil
 }
@@ -72,7 +68,9 @@ func exchangeHelperRequest(ctx context.Context, connection *net.UnixConn, direct
 	if err := connection.SetDeadline(deadline); err != nil {
 		return [helperResponseSize]byte{}, err
 	}
-	stop := context.AfterFunc(ctx, func() { connection.Close() })
+	// Cancellation already refuses the result. Closing wakes a pending read,
+	// and the socket deadline bounds that read even if Close fails.
+	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
 	defer stop()
 	reply, err := exchangeHelperPackets(connection, directory, peer)
 	if canceled := ctx.Err(); canceled != nil {

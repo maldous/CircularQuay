@@ -83,19 +83,23 @@ func syntheticGitRuntime(t *testing.T, fail string, steps *[]string, output stri
 		},
 		run: func(ctx context.Context, invocation platform.ToolInvocation) error {
 			assertSyntheticGitInvocation(t, ctx, invocation, discovered)
-			if err := step("validate"); err != nil {
-				return fault.New(fault.Trust, "PRIVATE_DATA")
-			}
-			if err := invocation.ValidateSelected(selected); err != nil {
-				return err
-			}
-			if err := step("run"); err != nil {
-				return err
-			}
-			_, err := io.WriteString(invocation.Stdout, output)
-			return err
+			return exerciseSyntheticGit(invocation, selected, output, step)
 		},
 	}
+}
+
+func exerciseSyntheticGit(invocation platform.ToolInvocation, selected, output string, step func(string) error) error {
+	if err := step("validate"); err != nil {
+		return fault.New(fault.Trust, "PRIVATE_DATA")
+	}
+	if err := invocation.ValidateSelected(selected); err != nil {
+		return err
+	}
+	if err := step("run"); err != nil {
+		return err
+	}
+	_, err := io.WriteString(invocation.Stdout, output)
+	return err
 }
 
 func assertSyntheticGitInvocation(t *testing.T, ctx context.Context, invocation platform.ToolInvocation, discovered string) {
@@ -106,6 +110,11 @@ func assertSyntheticGitInvocation(t *testing.T, ctx context.Context, invocation 
 	if !reflect.DeepEqual(invocation.Env, []string{"SYNTHETIC_BOUNDARY=1"}) || !reflect.DeepEqual(invocation.Args, []string{"version"}) {
 		t.Fatal("fake runner received unexpected environment or argv")
 	}
+	assertSyntheticGitIO(t, invocation)
+}
+
+func assertSyntheticGitIO(t *testing.T, invocation platform.ToolInvocation) {
+	t.Helper()
 	if invocation.Stdin != nil || invocation.Stdout == nil || invocation.Stderr != io.Discard || invocation.WaitDelay != time.Second {
 		t.Fatal("fake runner received unexpected I/O or pipe timeout")
 	}

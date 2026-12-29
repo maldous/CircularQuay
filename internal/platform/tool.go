@@ -50,7 +50,7 @@ func runVerifiedTool(ctx context.Context, spec ToolInvocation, run func(*exec.Cm
 	// stay non-nil to prevent os/exec from inheriting the parent's environment.
 	argv := append([]string{spec.Path}, spec.Args...)
 	env := slices.Clone(spec.Env)
-	if !validToolStrings(argv) || !validToolStrings(env) || strings.ContainsRune(spec.Dir, 0) {
+	if !validToolInputs(argv, env, spec.Dir) {
 		return fault.New(fault.Invalid, "invalid tool invocation")
 	}
 	file, resolved, before, err := openVerifiedExecutableWithOperations(spec.Path, filepath.EvalSymlinks, openToolFile)
@@ -76,6 +76,10 @@ func runVerifiedTool(ctx context.Context, spec ToolInvocation, run func(*exec.Cm
 	return run(cmd)
 }
 
+func validToolInputs(argv, env []string, directory string) bool {
+	return validToolStrings(argv) && validToolStrings(env) && !strings.ContainsRune(directory, 0)
+}
+
 func validToolStrings(values []string) bool {
 	for _, value := range values {
 		if strings.ContainsRune(value, 0) {
@@ -91,19 +95,25 @@ func admitToolImage(spec ToolInvocation, file *os.File, resolved string, before 
 			return err
 		}
 	}
+	if err := verifySelectedTool(spec, file, resolved, before); err != nil {
+		return err
+	}
+	named, err := os.Stat(spec.Path)
+	if err != nil || !unchangedVerifiedFile(before, named) || !before.ModTime().Equal(named.ModTime()) {
+		return fault.New(fault.Trust, "tool identity changed")
+	}
+	return nil
+}
+
+func verifySelectedTool(spec ToolInvocation, file *os.File, resolved string, before os.FileInfo) error {
 	if spec.SHA256 != "" {
 		pin, err := expectedExecutableDigest(spec.Path, spec.SHA256)
 		if err != nil {
 			return err
 		}
-		if err := verifyOpenedExecutable(file, resolved, before, pin, defaultExecutableBoundaryOperations()); err != nil {
-			return err
-		}
-	} else if !stableVerifiedExecutable(file, resolved, before) {
-		return fault.New(fault.Trust, "tool identity changed")
+		return verifyOpenedExecutable(file, resolved, before, pin, defaultExecutableBoundaryOperations())
 	}
-	named, err := os.Stat(spec.Path)
-	if err != nil || !unchangedVerifiedFile(before, named) || !before.ModTime().Equal(named.ModTime()) {
+	if !stableVerifiedExecutable(file, resolved, before) {
 		return fault.New(fault.Trust, "tool identity changed")
 	}
 	return nil

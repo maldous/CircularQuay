@@ -33,10 +33,15 @@ func TestVerifiedToolRetainsSelectionUntilRunnerReturns(t *testing.T) {
 	if !errors.Is(err, os.ErrPermission) || held == nil {
 		t.Fatalf("runner result = %v", err)
 	}
+	assertClosedTool(t, held, spec.Path)
+}
+
+func assertClosedTool(t *testing.T, held *os.File, path string) {
+	t.Helper()
 	if _, err := held.Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Fatal("failed runner retained the selected image")
 	}
-	if cmd, err := retainedToolCommand(context.Background(), held, spec.Path); cmd != nil || !fault.Is(err, fault.Trust) {
+	if cmd, err := retainedToolCommand(context.Background(), held, path); cmd != nil || !fault.Is(err, fault.Trust) {
 		t.Fatal("closed image still admitted")
 	}
 }
