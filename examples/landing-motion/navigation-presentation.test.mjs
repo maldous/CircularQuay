@@ -472,6 +472,66 @@ test('a touch that starts at the top cannot redirect after the reader scrolls aw
   assert.deepEqual(navigations, ['/explore']);
 });
 
+test('loading a bookmarked document fragment preserves keyboard focus until an in-view chapter change', async t => {
+  const fragment = 'distinct-authorities';
+  const view = browser(t, { html: explore, hash: `#doc=docs-architecture&part=part-1&anchor=${fragment}` });
+  const skip = view.document.querySelector('.skip-link');
+  const status = view.document.querySelector('#document-status');
+  const content = view.document.querySelector('#document-content');
+  skip.focus();
+  await loadPageScript('explore');
+  await view.until(() => status.hidden);
+  await view.frame(1);
+
+  assert.equal(content.querySelector('h1').textContent, 'Architecture and trust boundaries');
+  assert.equal(content.querySelector(`#${fragment}`).scrolledIntoView, true);
+  assert.equal(view.document.activeElement, skip);
+
+  visitExplore(view, '#doc=docs-verification');
+  await view.until(() => status.hidden);
+  const heading = content.querySelector('h1');
+  assert.equal(heading.textContent, 'Testing and verification');
+  assert.equal(view.document.activeElement, heading);
+  assert.equal(view.document.querySelector('#document-list [aria-current="page"]').textContent, heading.textContent);
+  assert.deepEqual(view.sources, []);
+});
+
+test('landing wheel navigation yields to scrolled views, editable descendants, and trackpad zoom', async t => {
+  const view = browser(t, { html: '<main id="blank"><div contenteditable="true"><span id="editable">Sample label</span></div></main>' });
+  const navigations = [];
+  view.location.assign = path => navigations.push(path);
+  const scrollY = Object.getOwnPropertyDescriptor(globalThis, 'scrollY');
+  view.beforeRestore(() => {
+    if (scrollY) Object.defineProperty(globalThis, 'scrollY', scrollY);
+    else delete globalThis.scrollY;
+  });
+  Object.defineProperty(globalThis, 'scrollY', { configurable: true, writable: true, value: 16 });
+  await loadPageScript('landing-navigation');
+  const background = view.document.querySelector('#blank');
+  const editable = view.document.querySelector('#editable');
+  const wheel = (target, deltaY, ctrlKey = false) => {
+    const event = view.event(view.document, 'wheel', { target, deltaY, ctrlKey, defaultPrevented: false });
+    assert.equal(event.defaultPrevented, false);
+  };
+
+  wheel(background, -90);
+  globalThis.scrollY = 0;
+  view.document.documentElement.scrollTop = 16;
+  wheel(background, -90);
+  assert.deepEqual(navigations, []);
+
+  view.document.documentElement.scrollTop = 0;
+  wheel(background, -50);
+  wheel(editable, -90);
+  wheel(background, -25);
+  assert.deepEqual(navigations, []);
+  wheel(background, -90, true);
+  wheel(background, -50);
+  assert.deepEqual(navigations, []);
+  wheel(background, -23);
+  assert.deepEqual(navigations, ['/explore']);
+});
+
 test('an already loaded account preview keeps the provider status blank on a language change', async t => {
   const x = browser(t, { html: [
     '<fieldset class="provider-grid" disabled></fieldset>',

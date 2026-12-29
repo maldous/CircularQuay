@@ -81,3 +81,23 @@ export function createPresentationPreferences({ storage, browserLanguages = [] }
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
   };
 }
+
+// Browser APIs are optional. Storage is acquired once, while browser languages
+// and the rendered system color follow this device for the life of the page.
+export function createBrowserPresentation(surface, device) {
+  const readLanguages = () => [...(device.languages || [])];
+  let storage;
+  try { storage = surface.localStorage; } catch {}
+  const preferences = createPresentationPreferences({ storage, browserLanguages: readLanguages() });
+  return {
+    preferences,
+    refreshLanguages: () => preferences.setBrowserLanguages(readLanguages()),
+    colorSchemeQuery: () => surface.matchMedia?.('(prefers-color-scheme: dark)'),
+  };
+}
+
+// The root retains 'system' for CSS. Only the visible label resolves the color.
+export function displayedTheme(theme, systemTheme) {
+  if (theme !== 'system') return theme;
+  return systemTheme?.matches ? 'dark' : 'light';
+}

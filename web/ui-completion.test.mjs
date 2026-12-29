@@ -69,6 +69,29 @@ test('all account/operator routes retain presentation-only role boundaries and n
   x.route('account/unavailable'); assert.match(x.root.textContent, /Page not found/);
 });
 
+test('overview shortcuts lead only to available collection pages', t => {
+  const x = fixture(t, 'remote', { configure(model) {
+    delete model.collections.billing;
+    model.navigation.Operator = model.navigation.Operator.filter(page => page !== 'operations');
+  } });
+  const shortcuts = () => [...x.node('.quick-links').querySelectorAll('a')].map(link => [
+    link.getAttribute('href'), link.textContent.replace(/\s*↗$/, ''),
+  ]);
+  const account = shortcuts();
+  x.route('operator/overview');
+  const operator = shortcuts();
+  assert.deepEqual({ account, operator }, {
+    account: [['#/account/profiles', 'Profiles'], ['#/account/usage', 'Usage & history']],
+    operator: [['#/operator/customers', 'Customers'], ['#/operator/grants', 'Access grants & windows']],
+  });
+  for (const [href, title] of [...account, ...operator]) {
+    x.route(href.slice(2));
+    assert.equal(x.node('[aria-current="page"]').getAttribute('href'), href);
+    assert.equal(x.node('#main h1').textContent, title);
+  }
+  assert.deepEqual(x.writes, []);
+});
+
 test('each declared persona limits local presentation controls without granting server authority', t => {
   const x = fixture(t, 'remote');
   const accountWriters = new Set(['Account owner', 'Enterprise administrator', 'Global administrator']);
@@ -732,6 +755,49 @@ test('local configuration and workbench delegated callbacks retain safe draft li
   x.observed.hooks.changed(false);
   x.observed.hooks.reset();
   assert.equal(x.location.hash, '#/settings');
+});
+
+test('guided tables display source locators and optional workload metadata without contacting providers', t => {
+  const policy = {
+    version: 1,
+    sources: {
+      file: { type: 'json', path: './preview.json' },
+      endpoint: { type: 'azure', endpoint: 'https://preview.example.invalid', account: 'fixture-account', profile: 'preview-profile', resources: ['sample'], identity: 'managed' },
+      project: { type: 'gcp', project: 'fixture-project', account: 'another-account', resources: ['sample'], identity: 'metadata' },
+      account: { type: 'aws-sm', account: 'account-label', region: 'example-region', resources: ['sample'], identity: 'ecs' },
+    },
+    workloads: {
+      preview: { mode: 'offline', environment: { DISPLAY_MODE: 'preview' }, bindings: [{ name: 'FIELD_LABEL', source: 'file', field: 'display-field' }] },
+      batch: { mode: 'online', bindings: [{ name: 'RESOURCE_LABEL', source: 'project', resource: 'sample' }, { name: 'DEFAULT_LABEL', source: 'file' }] },
+    },
+  };
+  const x = fixture(t, 'local', { configure(model) { model.policy = policy; } });
+  const { state, hooks } = x.observed;
+  hooks.save();
+  x.route('sources');
+  const sourceRows = () => [...x.node('#table-content').querySelectorAll('tbody tr')]
+    .map(row => [...row.querySelectorAll('td')].slice(0, 3).map(cell => cell.textContent));
+  assert.deepEqual(sourceRows(), [
+    ['file', 'json', './preview.json'],
+    ['endpoint', 'azure', 'https://preview.example.invalid'],
+    ['project', 'gcp', 'fixture-project'],
+    ['account', 'aws-sm', 'account-label'],
+  ]);
+  assert.deepEqual(state.collections.variables.rows.map(({ name, value, source }) => [name, value, source]), [
+    ['DISPLAY_MODE', 'preview', ''], ['FIELD_LABEL', 'display-field', 'file'],
+    ['RESOURCE_LABEL', 'sample', 'project'], ['DEFAULT_LABEL', '', 'file'],
+  ]);
+  assert.deepEqual(x.saved().policy, policy);
+
+  state.policy = { version: 1 };
+  hooks.save();
+  x.route('workloads');
+  assert.match(x.node('#table-content').textContent, /No matching records/);
+  x.route('sources');
+  assert.match(x.node('#table-content').textContent, /No matching records/);
+  assert.deepEqual(state.collections.variables.rows, []);
+  assert.deepEqual(x.saved().events, []);
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
 });
 
 test('the unconnected preview landing outlines the demo without a login form', t => {

@@ -1,5 +1,5 @@
-import { createPresentationPreferences } from './presentation-preferences.js';
-let preferences;
+import { createBrowserPresentation, displayedTheme } from './presentation-preferences.js';
+let browser;
 let bar;
 let panel;
 let installed = false;
@@ -8,12 +8,8 @@ const copy = {
   ar: { group: 'اللغة والمظهر', language: 'اللغة / Language', theme: 'المظهر', default: 'تلقائي', systemLanguage: 'المتصفح فقط', system: 'نظام الجهاز', light: 'فاتح', dark: 'داكن', device: 'اختيار هذا الجهاز', profile: 'الإعداد الافتراضي للملف الشخصي', browser: 'تفضيل المتصفح', updated: 'تم تحديث المظهر واللغة مع الاحتفاظ بالعمل الحالي.', memory: 'تُطبَّق التفضيلات على هذه الصفحة؛ الحفظ في المتصفح غير متاح.', incomplete: 'العربية متاحة للمعاينة؛ صفحات المنتج بالإنجليزية حاليًا.', arabic: 'العربية (معاينة)', rule: 'يستخدم الإعداد التلقائي تفضيلات الملف الشخصي إن توفرت، وإلا فتفضيلات المتصفح. يلتزم خيارا المتصفح فقط ونظام الجهاز بتفضيلات هذا الجهاز دائمًا.' },
 };
 export function presentationPreferences() {
-  if (!preferences) {
-    let storage;
-    try { storage = window.localStorage; } catch {}
-    preferences = createPresentationPreferences({ storage, browserLanguages: [...(navigator.languages || [])] });
-  }
-  return preferences;
+  browser ??= createBrowserPresentation(window, navigator);
+  return browser.preferences;
 }
 export function applyPresentation() {
   const value = presentationPreferences().snapshot();
@@ -38,14 +34,14 @@ export function installPresentation() {
   document.body.prepend(panel);
   const publicRoute = () => { panel.open = !location.hash || /^#\/(?:landing)?$/.test(location.hash); };
   publicRoute(); window.addEventListener('hashchange', publicRoute);
-  const systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+  const systemTheme = browser.colorSchemeQuery();
   function update(value, announce = false) {
     applyPresentation();
     const strings = copy[value.language];
     panel.lang = value.language;
     bar.setAttribute('aria-label', strings.group);
     const languageName = value.language === 'ar' ? strings.arabic : value.languageChoice === 'system' && value.browserLanguageSource === 'fallback' ? 'English (fallback)' : 'English';
-    const themeName = strings[value.theme === 'system' ? systemTheme?.matches ? 'dark' : 'light' : value.theme];
+    const themeName = strings[displayedTheme(value.theme, systemTheme)];
     summary.querySelector('[data-summary-group]').textContent = strings.group;
     summary.querySelector('[data-summary-language]').textContent = languageName;
     summary.querySelector('[data-summary-language]').lang = value.language;
@@ -79,7 +75,7 @@ export function installPresentation() {
     if (field) event.target.value ? controller.set(field, event.target.value) : controller.clear(field);
   });
   controller.subscribe(value => update(value, true));
-  window.addEventListener('languagechange', () => controller.setBrowserLanguages([...(navigator.languages || [])]));
+  window.addEventListener('languagechange', browser.refreshLanguages);
   systemTheme?.addEventListener('change', () => update(controller.snapshot()));
   update(controller.snapshot());
   return controller;

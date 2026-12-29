@@ -296,6 +296,52 @@ test('story rotation independently cycles actors and contexts before repeating',
   assert.match(session.prefix, /^As a new hire during a Friday release, I need to .+ and .+,$/);
 });
 
+test('every supported persona keeps its contextual role and an unknown ID uses the normal fallback', () => {
+  const roles = new Map([
+    ['new-hire', 'a new hire'],
+    ['frontend-developer', 'a frontend developer'],
+    ['backend-developer', 'a backend developer'],
+    ['mobile-developer', 'a mobile developer'],
+    ['friday-developer', 'a developer'],
+    ['sre', 'an SRE'],
+    ['on-call', 'the on-call engineer'],
+    ['release-engineer', 'a release engineer'],
+    ['platform-engineer', 'a platform engineer'],
+    ['qa-engineer', 'a QA engineer'],
+    ['data-engineer', 'a data engineer'],
+    ['researcher', 'a researcher'],
+    ['contractor', 'a contractor'],
+    ['maintainer', 'a maintainer'],
+    ['consultant', 'a consultant'],
+    ['support-engineer', 'a support engineer'],
+    ['automation-maintainer', 'an automation maintainer'],
+    ['homelab-owner', 'a homelab owner'],
+    ['security-reviewer', 'a security reviewer'],
+    ['administrator', 'an administrator'],
+    ['devops-engineer', 'a DevOps engineer'],
+    ['incident-coordinator', 'an incident coordinator'],
+    ['product-engineer', 'a product engineer'],
+    ['ai-model', 'an AI model'],
+  ]);
+  const next = createStoryRotation({ random: seeded(73) });
+  const choices = Array.from({ length: PERSONA_COUNT }, next);
+  assert.deepEqual(new Set(choices.map(choice => choice.personaId)), new Set(roles.keys()));
+
+  const options = { variantPools: variants, random: () => 0, optionalSlots: [] };
+  for (const storyChoice of choices) {
+    const { personaId, context } = storyChoice;
+    const session = createScenarioSession({ ...options, storyChoice });
+    const narration = personaId === 'ai-model' ? 'my human operator needs to' : 'I need to';
+    assert.equal(session.id, personaId);
+    assert.ok(session.prefix.startsWith(`As ${roles.get(personaId)} ${context}, ${narration} `), personaId);
+  }
+
+  const context = 'with a waiting build';
+  const implicit = createScenarioSession({ ...options, storyChoice: { context } });
+  const unknown = createScenarioSession({ ...options, storyChoice: { personaId: 'unlisted-persona', context } });
+  assert.deepEqual(unknown, implicit);
+});
+
 test('story tokens trim punctuation while retaining Unicode and reference paths', () => {
   for (const [input, expected] of [
     ['(GitHub),', 'github'], ['“مفاتيح”', 'مفاتيح'], ['…𐐀١…', '𐐨١'],

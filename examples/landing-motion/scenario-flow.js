@@ -13,32 +13,31 @@ export const SESSION_SETTLE_DURATION = 2200;
 const OPTIONAL_PROBABILITY = .25;
 
 const PERSONAS = [
-  { id: 'new-hire', prefix: 'As a new hire on day one,', targets: ['shell', 'ci'] },
-  { id: 'frontend-developer', prefix: 'As a frontend developer opening one last tab,', targets: ['cloud', 'ci'] },
-  { id: 'backend-developer', prefix: 'As a backend developer following one request,', targets: ['cloud', 'container'] },
-  { id: 'mobile-developer', prefix: 'As a mobile developer with a build waiting,', targets: ['ci', 'cloud'] },
-  { id: 'friday-developer', prefix: 'As a developer shipping on Friday,', targets: ['cloud', 'ci'] },
-  { id: 'sre', prefix: 'As an SRE reading one more dashboard,', targets: ['shell', 'cloud'] },
-  { id: 'on-call', prefix: 'As the on-call engineer at 2 am,', targets: ['shell', 'container'] },
-  { id: 'release-engineer', prefix: 'As a release engineer with one last pipeline,', targets: ['ci', 'cloud'] },
-  { id: 'platform-engineer', prefix: 'As a platform engineer adding “just one service”,', targets: ['container', 'cloud'] },
-  { id: 'qa-engineer', prefix: 'As a QA engineer with a helpful reproduction,', targets: ['ci', 'shell'] },
-  { id: 'data-engineer', prefix: 'As a data engineer rerunning a familiar job,', targets: ['cloud', 'ci'] },
-  { id: 'researcher', prefix: 'As a researcher rerunning yesterday’s job,', targets: ['shell', 'cloud'] },
-  { id: 'contractor', prefix: 'As a contractor here for a week,', targets: ['shell', 'cloud'] },
-  { id: 'maintainer', prefix: 'As a maintainer finding an old config,', targets: ['ci', 'container'] },
-  { id: 'consultant', prefix: 'As a consultant joining a new project,', targets: ['cloud', 'shell'] },
-  { id: 'support-engineer', prefix: 'As a support engineer tracing a customer report,', targets: ['shell', 'cloud'] },
-  { id: 'automation-maintainer', prefix: 'As an automation maintainer fixing a scheduled run,', targets: ['ci', 'container'] },
-  { id: 'homelab-owner', prefix: 'As a homelab owner adding one more container,', targets: ['container', 'shell'] },
-  { id: 'security-reviewer', prefix: 'As a security reviewer opening another request,', targets: ['cloud', 'ci'] },
-  { id: 'administrator', prefix: 'As an administrator rotating access again,', targets: ['cloud', 'shell'] },
-  { id: 'devops-engineer', prefix: 'As a DevOps engineer tidying a deployment,', targets: ['container', 'ci'] },
-  { id: 'incident-coordinator', prefix: 'As an incident coordinator collecting the next clue,', targets: ['shell', 'cloud'] },
-  { id: 'product-engineer', prefix: 'As a product engineer trying a small change,', targets: ['cloud', 'ci'] },
-  { id: 'ai-model', prefix: 'As an AI model,', targets: ['cloud', 'container'], leadIn: 'all my human operator has to do is' },
+  { id: 'new-hire', role: 'a new hire', prefix: 'As a new hire on day one,', targets: ['shell', 'ci'] },
+  { id: 'frontend-developer', role: 'a frontend developer', prefix: 'As a frontend developer opening one last tab,', targets: ['cloud', 'ci'] },
+  { id: 'backend-developer', role: 'a backend developer', prefix: 'As a backend developer following one request,', targets: ['cloud', 'container'] },
+  { id: 'mobile-developer', role: 'a mobile developer', prefix: 'As a mobile developer with a build waiting,', targets: ['ci', 'cloud'] },
+  { id: 'friday-developer', role: 'a developer', prefix: 'As a developer shipping on Friday,', targets: ['cloud', 'ci'] },
+  { id: 'sre', role: 'an SRE', prefix: 'As an SRE reading one more dashboard,', targets: ['shell', 'cloud'] },
+  { id: 'on-call', role: 'the on-call engineer', prefix: 'As the on-call engineer at 2 am,', targets: ['shell', 'container'] },
+  { id: 'release-engineer', role: 'a release engineer', prefix: 'As a release engineer with one last pipeline,', targets: ['ci', 'cloud'] },
+  { id: 'platform-engineer', role: 'a platform engineer', prefix: 'As a platform engineer adding “just one service”,', targets: ['container', 'cloud'] },
+  { id: 'qa-engineer', role: 'a QA engineer', prefix: 'As a QA engineer with a helpful reproduction,', targets: ['ci', 'shell'] },
+  { id: 'data-engineer', role: 'a data engineer', prefix: 'As a data engineer rerunning a familiar job,', targets: ['cloud', 'ci'] },
+  { id: 'researcher', role: 'a researcher', prefix: 'As a researcher rerunning yesterday’s job,', targets: ['shell', 'cloud'] },
+  { id: 'contractor', role: 'a contractor', prefix: 'As a contractor here for a week,', targets: ['shell', 'cloud'] },
+  { id: 'maintainer', role: 'a maintainer', prefix: 'As a maintainer finding an old config,', targets: ['ci', 'container'] },
+  { id: 'consultant', role: 'a consultant', prefix: 'As a consultant joining a new project,', targets: ['cloud', 'shell'] },
+  { id: 'support-engineer', role: 'a support engineer', prefix: 'As a support engineer tracing a customer report,', targets: ['shell', 'cloud'] },
+  { id: 'automation-maintainer', role: 'an automation maintainer', prefix: 'As an automation maintainer fixing a scheduled run,', targets: ['ci', 'container'] },
+  { id: 'homelab-owner', role: 'a homelab owner', prefix: 'As a homelab owner adding one more container,', targets: ['container', 'shell'] },
+  { id: 'security-reviewer', role: 'a security reviewer', prefix: 'As a security reviewer opening another request,', targets: ['cloud', 'ci'] },
+  { id: 'administrator', role: 'an administrator', prefix: 'As an administrator rotating access again,', targets: ['cloud', 'shell'] },
+  { id: 'devops-engineer', role: 'a DevOps engineer', prefix: 'As a DevOps engineer tidying a deployment,', targets: ['container', 'ci'] },
+  { id: 'incident-coordinator', role: 'an incident coordinator', prefix: 'As an incident coordinator collecting the next clue,', targets: ['shell', 'cloud'] },
+  { id: 'product-engineer', role: 'a product engineer', prefix: 'As a product engineer trying a small change,', targets: ['cloud', 'ci'] },
+  { id: 'ai-model', role: 'an AI model', prefix: 'As an AI model,', targets: ['cloud', 'container'], leadIn: 'all my human operator has to do is' },
 ];
-const PERSONA_ROLES = { 'new-hire': 'a new hire', 'frontend-developer': 'a frontend developer', 'backend-developer': 'a backend developer', 'mobile-developer': 'a mobile developer', 'friday-developer': 'a developer', sre: 'an SRE', 'on-call': 'the on-call engineer', 'release-engineer': 'a release engineer', 'platform-engineer': 'a platform engineer', 'qa-engineer': 'a QA engineer', 'data-engineer': 'a data engineer', researcher: 'a researcher', contractor: 'a contractor', maintainer: 'a maintainer', consultant: 'a consultant', 'support-engineer': 'a support engineer', 'automation-maintainer': 'an automation maintainer', 'homelab-owner': 'a homelab owner', 'security-reviewer': 'a security reviewer', administrator: 'an administrator', 'devops-engineer': 'a DevOps engineer', 'incident-coordinator': 'an incident coordinator', 'product-engineer': 'a product engineer', 'ai-model': 'an AI model' };
 const STORY_CONTEXTS = ['on day one', 'during a Friday release', 'after another handoff', 'with one last pipeline', 'while tracing an incident', 'before the next deploy', 'on a short project', 'with a reproducible job', 'after a small config change', 'while adding one more service', 'between support requests', 'with a waiting build'];
 const TARGET_ACTIONS = {
   cloud: name => `deploy to ${name}`,
@@ -179,13 +178,10 @@ function pickVariant(list, previousAsset, random, unavailable = new Set()) {
   const rotated = candidates.filter(item => item.asset !== previousAsset);
   return Object.freeze(choose(rotated.length ? rotated : candidates, random));
 }
-function longestVariant(list, unavailable, measure) {
-  const available = (Array.isArray(list) ? list : []).filter(item => item?.name && item?.asset && !unavailable.has(item.asset));
-  return Object.freeze([...available].sort((left, right) => measure(right) - measure(left))[0] || { name: 'illustrative example', asset: '' });
-}
 function reservationVariant(list, unavailable, measure) {
   const candidates = (Array.isArray(list) ? list : []).filter(item => item?.name && item?.asset && !unavailable.has(item.asset));
-  const nameVariant = longestVariant(candidates, new Set(), measure);
+  const widest = [...candidates].sort((left, right) => measure(right) - measure(left))[0];
+  const nameVariant = Object.freeze(widest || { name: 'illustrative example', asset: '' });
   const intent = candidates.map(item => item.intent).filter(Boolean).sort((left, right) => measure({ text: right }) - measure({ text: left }))[0];
   const action = candidates.map(item => item.action?.template || item.action).filter(template => typeof template === 'string').sort((left, right) => measure({ text: right.replaceAll('{name}', nameVariant.name) }) - measure({ text: left.replaceAll('{name}', nameVariant.name) }))[0];
   return Object.freeze({ ...nameVariant, ...(intent ? { intent } : {}), ...(action ? { action: { template: action } } : {}) });
@@ -195,10 +191,9 @@ function personaPrefix(persona, selection = {}, storyChoice = null) {
   const context = persona.prefix.replace(/,\s*$/, '');
   const needs = persona.targets.map(target => selection[target]?.intent || TARGET_INTENTS[target]).join(' and ');
   if (storyChoice?.context) {
-    const role = PERSONA_ROLES[persona.id] || context.replace(/^As /, '');
     return persona.id === 'ai-model'
-      ? `As an AI model ${storyChoice.context}, my human operator needs to ${needs},`
-      : `As ${role} ${storyChoice.context}, I need to ${needs},`;
+      ? `As ${persona.role} ${storyChoice.context}, my human operator needs to ${needs},`
+      : `As ${persona.role} ${storyChoice.context}, I need to ${needs},`;
   }
   return persona.id === 'ai-model'
     ? `${context}, my human operator needs to ${needs},`

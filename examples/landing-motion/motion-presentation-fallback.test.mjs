@@ -216,3 +216,64 @@ test('an appearance change during font readiness waits, and a failed font wait r
   assert.equal(root.dataset.playing, 'false');
   assert.equal(story.getAttribute('aria-hidden'), 'true');
 });
+
+test('a hidden landing page applies reduced motion during startup and waits for visibility before playing', async t => {
+  const x = browser(t, { html: scene });
+  const { document, window } = x;
+  const root = document.documentElement;
+  const journey = document.querySelector('.journey');
+  const story = document.querySelector('#session-story');
+  const fonts = Promise.withResolvers();
+  document.fonts.ready = fonts.promise;
+  document.hidden = true;
+  configureGeometry(document);
+  await import('./motion.js?hidden-startup');
+  const visibility = isIntersecting => x.observers.intersection[0].callback([{ isIntersecting }]);
+
+  visibility(true);
+  root.dataset.reducedMotion = 'true';
+  x.event(window, 'appearance:reduced-motion');
+  x.event(window, 'resize');
+  await x.frame(0);
+  assert.equal(journey.getAttribute('aria-busy'), 'true');
+  assert.equal(story.getAttribute('aria-hidden'), 'true');
+  assert.equal(story.style.height, undefined);
+  assert.equal(root.dataset.playing, 'false');
+
+  fonts.resolve();
+  await x.drain();
+  await x.frame(16);
+  await x.frame(32);
+  await x.drain();
+  assert.equal(root.dataset.layoutReady, 'true');
+  assert.equal(journey.getAttribute('aria-busy'), 'false');
+  assert.equal(story.getAttribute('aria-hidden'), null);
+  assert.match(story.style.height, /^\d+px$/);
+  const clauseCount = story.querySelectorAll('.story-clause').length;
+  assert.ok(clauseCount > 0);
+  assert.ok(story.querySelectorAll('.story-clause').every(clause => clause.dataset.state === 'complete'));
+  assert.equal(x.frames.size, 0);
+
+  root.dataset.reducedMotion = 'false';
+  x.event(window, 'appearance:reduced-motion');
+  assert.equal(root.dataset.playing, 'false');
+  assert.equal(x.frames.size, 0);
+  visibility(false);
+  document.hidden = false;
+  x.event(document, 'visibilitychange');
+  assert.equal(root.dataset.playing, 'false');
+  visibility(true);
+  assert.equal(root.dataset.playing, 'true');
+  assert.equal(x.frames.size, 1);
+  await x.frame(80);
+  assert.equal(story.getAttribute('aria-hidden'), null);
+
+  root.dataset.reducedMotion = 'true';
+  x.event(window, 'appearance:reduced-motion');
+  await x.drain();
+  assert.equal(root.dataset.playing, 'false');
+  assert.equal(x.frames.size, 0);
+  assert.equal(story.querySelectorAll('.story-clause').length, clauseCount);
+  assert.ok(story.querySelectorAll('.story-clause').every(clause => clause.dataset.state === 'complete'));
+  assert.deepEqual(x.sources, []);
+});

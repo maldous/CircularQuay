@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createContext, Script } from 'node:vm';
 import { browser } from './coverage-dom-fixture.test.mjs';
-import { createPresentationPreferences, browserPresentation, resolvePresentation, validatePresentation } from './presentation-preferences.js';
+import { browserPresentation, createBrowserPresentation, createPresentationPreferences, displayedTheme, resolvePresentation, validatePresentation } from './presentation-preferences.js';
 
 let sequence = 0;
 const load = name => import(new URL(`${name}?owned-fixture=${++sequence}`, import.meta.url));
@@ -113,6 +113,59 @@ test('all closed preference API branches reject invalid fields while optional st
   p.setProfile({ version: 1, theme: 'light' }); p.setProfile(); assert.equal(p.snapshot().theme, 'system');
   for (const value of [null, [], { version: 1, language: 'bad' }, { version: 1, theme: 'bad' }]) assert.throws(() => validatePresentation(value));
   assert.equal(resolvePresentation({ profile: { version: 1, theme: 'dark' }, device: { version: 1, language: 'en' } }).themeSource, 'profile');
+});
+
+test('browser binding acquires preferences separately from the live system color', () => {
+  let reads = 0;
+  let mediaCalls = 0;
+  let mediaReads = 0;
+  let dark = true;
+  const media = { get matches() { mediaReads++; return dark; } };
+  const writes = [];
+  const key = 'cq.presentation.v1';
+  const surface = {
+    get localStorage() {
+      reads++;
+      return {
+        getItem(name) { assert.equal(name, key); return '{"version":1,"theme":"light"}'; },
+        setItem(name, value) { writes.push([name, value]); },
+      };
+    },
+    matchMedia(query) {
+      assert.equal(this, surface);
+      assert.equal(query, '(prefers-color-scheme: dark)');
+      mediaCalls++;
+      return media;
+    },
+  };
+  const device = { languages: ['en-NZ'] };
+  const available = createBrowserPresentation(surface, device);
+  assert.equal(available.preferences.snapshot().persistence, 'available');
+  assert.equal(available.preferences.snapshot().region, 'NZ');
+  assert.equal(mediaCalls, 0);
+  const systemTheme = available.colorSchemeQuery();
+  assert.equal(mediaCalls, 1);
+  assert.equal(displayedTheme(available.preferences.snapshot().theme, systemTheme), 'light');
+  assert.equal(mediaReads, 0);
+  assert.deepEqual(writes, []);
+  assert.equal(available.preferences.clear('theme').theme, 'system');
+  assert.equal(displayedTheme(available.preferences.snapshot().theme, systemTheme), 'dark');
+  dark = false;
+  assert.equal(displayedTheme(available.preferences.snapshot().theme, systemTheme), 'light');
+  assert.equal(mediaReads, 2);
+  assert.deepEqual(writes, [[key, '{"version":1}']]);
+
+  const fallbackDevice = {};
+  const unavailable = createBrowserPresentation({ get localStorage() { throw Error('blocked'); } }, fallbackDevice);
+  const fallback = unavailable.preferences.snapshot();
+  assert.equal(fallback.persistence, 'memory');
+  assert.equal(fallback.language, 'en');
+  assert.equal(fallback.browserLanguageSource, 'fallback');
+  assert.equal(displayedTheme(fallback.theme, unavailable.colorSchemeQuery()), 'light');
+  fallbackDevice.languages = ['ar-EG'];
+  assert.equal(unavailable.refreshLanguages().direction, 'rtl');
+  assert.equal(reads, 1);
+  assert.equal(mediaCalls, 1);
 });
 
 test('real presentation DOM updates every language/theme/source label while retaining ongoing form values', async t => {

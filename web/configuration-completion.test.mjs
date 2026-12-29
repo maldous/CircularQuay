@@ -764,6 +764,45 @@ test('deleting a middle display row preserves pending input on both surviving ro
   assert.equal(x.saves(), 0);
 });
 
+test('removing a display group allows export and Undo restores the hidden pending input', async t => {
+  const policy = { sources: { caption: 'Keep this caption', display: { widths: [8, 12] } } };
+  const schema = { properties: { sources: { type: 'object', properties: {
+    caption: { type: 'string' }, display: { type: 'object', properties: {
+      widths: { type: 'array', items: { type: 'number' } },
+    } },
+  } } } };
+  const x = await editor(t, policy, schema);
+  const display = '/sources/display';
+  const row = `${display}/widths/0`;
+  const control = `input[data-pointer="${row}"]`;
+  x.input(control, '-');
+
+  await x.action('remove', { pointer: row });
+  assert.deepEqual(x.proposal().sources.display.widths, [12]);
+  await x.action('undo-remove');
+  assert.equal(x.root.querySelector(control).value, '-');
+
+  await x.action('remove', { pointer: display });
+  assert.equal(x.root.querySelector(`details[data-path="${display}"]`), null);
+  assert.match(x.root.querySelector('.cfg-errors').textContent, /No browser schema findings/);
+  await x.action('export');
+  assert.deepEqual(x.exports, [{ filename: 'cq-local-configuration.json', value: { sources: { caption: 'Keep this caption' } } }]);
+
+  await x.action('undo-remove');
+  assert.equal(x.root.querySelector(control).value, '-');
+  assert.match(x.root.querySelector('.cfg-errors').textContent, /enter a finite JSON number/);
+
+  await x.action('remove', { pointer: '/sources/caption' });
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/caption"]'), null);
+  assert.equal(x.root.querySelector(control).value, '-');
+  await x.action('export');
+  assert.equal(x.exports.length, 1);
+  await x.action('undo-remove');
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
 test('explicitly replacing null labels honors declared list choices and preserves editable legacy fields', async t => {
   const policy = { sources: { display: { fixed: [null], free: [null], legacyLabel: null, caption: 'Unchanged' } } };
   const schema = { properties: { sources: { type: 'object', properties: { display: { type: 'object', properties: {
@@ -861,6 +900,20 @@ test('the editor renders composed schema fields with public help paths and keeps
   assert.equal(retained.getAttribute('data-help-schema'), null);
   assert.deepEqual(x.proposal(), policy);
   assert.deepEqual(x.state.policy, policy);
+  assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+
+  await x.action('coverage');
+  const [inventory] = x.exports;
+  assert.equal(inventory.filename, 'cq-schema-control-coverage.json');
+  assert.equal(inventory.value.runtimeQualification, false);
+  const paths = new Map(inventory.value.paths.map(entry => [entry.path, entry]));
+  assert.equal(paths.get('/sources/{id}/widths/*').control, 'numeric input');
+  assert.equal(paths.get('/sources/{id}/showLegend').control, 'boolean select');
+  assert.equal(paths.get('/sources/{id}/layout').control, 'select');
+  assert.equal(JSON.stringify(inventory).includes(key), false);
+  assert.equal(JSON.stringify(inventory).includes(unknown), false);
+  assert.deepEqual(x.proposal(), policy);
   assert.deepEqual(x.changed, []);
   assert.equal(x.saves(), 0);
 });
