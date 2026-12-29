@@ -36,6 +36,18 @@ unknown, duplicate, conflicting, revoked or incomplete bindings. A checksum
 file from the same download alone cannot authorize execution. Keep the
 verified record and verification material available for offline revalidation.
 
+Apply the selected [security profile](../../docs/security-profiles.md).
+The operator verifies the issuer, scope, revision and validity of authorization
+updates before atomically replacing protected state. Preserve the highest
+accepted revision across restore and rollback. Serialize each launch decision
+with updates, including launches by older running callers. Check fresh
+authorization immediately before execution and rollback. A revoked pair
+remains ineligible even if its bytes and signature still verify. Never restore
+old authorization with an old binary. Offline verification cannot reveal an
+unreceived revocation. Honor the shorter of the signed validity period and
+the profile's permitted freshness window. If authority, time or freshness
+cannot be established, refuse the dependent launch or rollback.
+
 ## Stage without activation
 
 For the per-user installation, select an absolute, operator-owned private root
@@ -97,6 +109,7 @@ and credentials. Remove only verified, unreferenced installed artifacts.
 
 On every intended native target, qualify clean install, existing identical
 install, upgrade, interrupted staging and selection, rollback and uninstall.
+Exercise expiry, revocation during upgrade and recovery of an older backup.
 Check wrong caller, digest, architecture, protocol and loader, changed path or
 mode, unsupported filesystem, denied access and missing descriptor support.
 Measure the descriptor set at the exec boundary, including concurrent launches
