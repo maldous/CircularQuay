@@ -173,6 +173,106 @@ test('rotation keeps only complete display members and marks an unusable pool as
   }
 });
 
+test('both identity faces display all catalog entries in the first rotation without repeating a mark in a scene', () => {
+  for (const random of [seeded(14), () => .99]) {
+    const optionalSchedule = createOptionalSchedule({ random });
+    const variantRotation = createVariantRotation({ variantPools: motionCatalog, random });
+    const storyRotation = createStoryRotation({ random });
+    const seen = new Set();
+    let previous = null;
+
+    for (let index = 0; index < motionCatalog.identity.length / 2; index++) {
+      const optionalSlots = optionalSchedule();
+      const variantSelection = variantRotation();
+      const storyChoice = storyRotation();
+      previous = createScenarioSession({ variantPools: motionCatalog, previous, optionalSlots, variantSelection, storyChoice, random });
+      const { identity, 'identity-2': secondary } = previous.selection;
+      assert.notEqual(identity.asset, secondary.asset);
+      seen.add(identity.id);
+      seen.add(secondary.id);
+    }
+
+    assert.deepEqual(seen, new Set(motionCatalog.identity.map(item => item.id)));
+  }
+});
+
+test('overlapping identity pools draw only variants eligible for the current face', () => {
+  const shared = { id: 'shared', name: 'Primary shared', asset: 'shared.svg' };
+  const secondaryShared = { ...shared, name: 'Secondary shared' };
+  const first = { id: 'first', name: 'First primary', asset: 'first.svg' };
+  const second = { id: 'second', name: 'Second primary', asset: 'second.svg' };
+  const secondaryOnly = { id: 'secondary', name: 'Secondary only', asset: 'secondary.svg' };
+  const pools = { identity: [shared, first, second], 'identity-2': [secondaryShared, secondaryOnly] };
+  const next = createVariantRotation({ variantPools: pools, random: () => 0 });
+
+  const rotations = [next(), next()];
+  for (const result of rotations) assert.ok(pools.identity.includes(result.identity));
+  assert.deepEqual(new Set(rotations.map(result => result['identity-2'])), new Set(pools['identity-2']));
+});
+
+test('asymmetric identity pools display a secondary-only member before starting another rotation', () => {
+  const primaryOnly = { id: 'primary', name: 'Primary only', asset: 'primary.svg' };
+  const shared = { id: 'shared', name: 'Shared', asset: 'shared.svg' };
+  const secondaryOnly = { id: 'secondary', name: 'Secondary only', asset: 'secondary.svg' };
+  const pools = { identity: [primaryOnly, shared], 'identity-2': [shared, secondaryOnly] };
+  const next = createVariantRotation({ variantPools: pools, random: () => .99 });
+
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const displayed = new Set();
+    for (let frame = 0; frame < 2; frame++) {
+      const selection = next();
+      assert.ok(pools.identity.includes(selection.identity));
+      assert.ok(pools['identity-2'].includes(selection['identity-2']));
+      assert.notEqual(selection.identity.asset, selection['identity-2'].asset);
+      displayed.add(selection.identity);
+      displayed.add(selection['identity-2']);
+    }
+    assert.deepEqual(displayed, new Set([primaryOnly, shared, secondaryOnly]));
+  }
+});
+
+test('the primary choice leaves a compatible mark when the secondary face has only one', () => {
+  const first = { id: 'first', name: 'First', asset: 'first.svg' };
+  const second = { id: 'second', name: 'Second', asset: 'second.svg' };
+  const pools = { identity: [first, second], 'identity-2': [first] };
+  const next = createVariantRotation({ variantPools: pools, random: () => .99 });
+
+  for (let frame = 0; frame < 3; frame++) {
+    const variantSelection = next();
+    const session = createScenarioSession({ variantPools: pools, variantSelection, random: () => 0, optionalSlots: [] });
+    assert.equal(session.selection.identity, second);
+    assert.equal(session.selection['identity-2'], first);
+  }
+});
+
+test('the rotation keeps the secondary selection illustrative when only one mark is available', () => {
+  const first = { id: 'first', name: 'First', asset: 'shared.svg' };
+  const alias = { id: 'alias', name: 'Alias', asset: 'shared.svg' };
+  const pools = { identity: [first], 'identity-2': [alias] };
+  const next = createVariantRotation({ variantPools: pools, random: () => .99 });
+
+  const selection = next();
+  assert.equal(selection.identity, first);
+  assert.deepEqual(selection['identity-2'], { id: 'illustrative-example', name: 'illustrative example', asset: '' });
+});
+
+test('a queued variant displays the current catalog copy after its pool changes', () => {
+  const dropped = { id: 'dropped', name: 'Dropped', asset: 'dropped.svg' };
+  const displayed = { id: 'displayed', name: 'Displayed', asset: 'displayed.svg' };
+  const old = { id: 'renamed', name: 'Old platform name', asset: 'platform.svg' };
+  const updated = { ...old, name: 'New platform name' };
+  const pools = { cloud: [dropped, displayed, old] };
+  const next = createVariantRotation({ variantPools: pools, random: () => 0 });
+  assert.equal(next().cloud, displayed);
+  pools.cloud = [updated];
+
+  const variantSelection = next();
+  const session = createScenarioSession({ variantPools: pools, variantSelection, random: () => 0, optionalSlots: [],
+    storyChoice: { personaId: 'frontend-developer', context: 'before the next deploy' } });
+  assert.equal(session.selection.cloud, updated);
+  assert.ok(session.clauses.some(clause => clause.references.includes(updated.name)));
+});
+
 test('catalog variant intent and action override the generic persona language', () => {
   const item = (id, node, extra = {}) => ({ id, name: id, asset: `${id}.svg`, role: node, ...extra });
   const pools = {

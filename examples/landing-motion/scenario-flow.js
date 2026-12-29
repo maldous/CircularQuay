@@ -114,22 +114,60 @@ function validVariant(item, pool) {
 export function createVariantRotation({ variantPools = {}, random = Math.random } = {}) {
   const bags = new Map();
   const last = new Map();
-  const draw = (group, pool, unavailable = new Set()) => {
-    const candidates = (pool || []).filter(item => item?.id && item?.name && item?.asset && !unavailable.has(item.id));
-    if (!candidates.length) return Object.freeze({ id: 'illustrative-example', name: 'illustrative example', asset: '' });
-    let bag = bags.get(group) || [];
-    if (!bag.length || !bag.some(item => candidates.some(candidate => candidate.id === item.id))) bag = shuffled(candidates, random, last.get(group));
-    let index = bag.findIndex(item => !unavailable.has(item.id));
-    if (index < 0) { bag = shuffled(candidates, random, last.get(group)); index = 0; }
-    const [item] = bag.splice(index, 1); bags.set(group, bag); last.set(group, item.id); return Object.freeze(item);
+  const illustrative = Object.freeze({ id: 'illustrative-example', name: 'illustrative example', asset: '' });
+  const displayable = pool => (pool || []).filter(item => item?.id && item?.name && item?.asset);
+  const compatible = (first, second) => first.id !== second.id && first.asset !== second.asset;
+  const findPair = (primary, secondary, accept = () => true) => {
+    for (const first of primary) {
+      const second = secondary.find(item => compatible(first, item) && accept(first, item));
+      if (second) return [first, second];
+    }
+    return null;
+  };
+  const queueFor = (group, items) => {
+    const current = new Map(items.map(item => [item.id, item]));
+    const pending = (bags.get(group) || []).filter(id => current.has(id));
+    return pending.length ? pending : shuffled([...current.values()], random, last.get(group)).map(item => item.id);
+  };
+  const finish = (group, pending, selected) => {
+    const ids = selected.map(item => item.id);
+    bags.set(group, pending.filter(id => !ids.includes(id)));
+    last.set(group, ids.at(-1));
+    return selected.map(item => Object.freeze(item));
+  };
+  const drawOne = (group, items) => {
+    const pending = queueFor(group, items);
+    return pending.length ? finish(group, pending, [items.find(item => item.id === pending[0])])[0] : illustrative;
+  };
+  const drawPair = (group, primaryPool, secondaryPool) => {
+    const primary = displayable(primaryPool);
+    const secondary = displayable(secondaryPool);
+    const firstOptions = primary.filter(item => secondary.some(other => compatible(item, other)));
+    if (!firstOptions.length) {
+      return primary.length ? [drawOne(group, primary), illustrative] : [illustrative, drawOne(group, secondary)];
+    }
+    const secondOptions = secondary.filter(item => firstOptions.some(other => compatible(item, other)));
+    const pending = queueFor(group, [...firstOptions, ...secondOptions]);
+    const waiting = options => pending.map(id => options.find(item => item.id === id)).filter(Boolean);
+    const firstWaiting = waiting(firstOptions);
+    const secondWaiting = waiting(secondOptions);
+
+    // Preserve an available final pairing rather than leaving two same-mark entries at the end.
+    const leavesLastPair = (first, second) => {
+      const remaining = item => item.id !== first.id && item.id !== second.id;
+      return Boolean(findPair(firstWaiting.filter(remaining), secondWaiting.filter(remaining)));
+    };
+    const pairedTail = pending.length === 4 ? findPair(firstWaiting, secondWaiting, leavesLastPair) : null;
+    // Only repeat an entry when one slot cannot use the remaining entries this scene.
+    const selected = pairedTail || findPair(firstWaiting, secondWaiting)
+      || findPair(firstWaiting, secondOptions) || findPair(firstOptions, secondWaiting);
+    return finish(group, pending, selected);
   };
   return function next() {
-    const identity = draw('identity', variantPools.identity);
-    const identity2 = draw('identity', variantPools['identity-2'] || variantPools.identity, new Set([identity.id]));
-    const local = draw('sources', variantPools.local);
-    const remote = draw('sources', variantPools.remote || variantPools.local, new Set([local.id]));
+    const [identity, identity2] = drawPair('identity', variantPools.identity, variantPools['identity-2'] || variantPools.identity);
+    const [local, remote] = drawPair('sources', variantPools.local, variantPools.remote || variantPools.local);
     const selection = { identity, 'identity-2': identity2, local, remote };
-    for (const node of ['shell', 'container', 'cloud', 'ci']) selection[node] = draw(`application:${node}`, variantPools[node]);
+    for (const node of ['shell', 'container', 'cloud', 'ci']) selection[node] = drawOne(`application:${node}`, displayable(variantPools[node]));
     return Object.freeze(selection);
   };
 }
