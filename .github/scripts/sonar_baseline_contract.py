@@ -307,17 +307,31 @@ def baseline_receipt(identity: dict, metadata: bytes, task_doc: dict, analyses: 
             "new_line_scope": "SCM dates after ancestor UTC day floor; may include earlier same-day changes, not an exact Git diff"}
 
 
+def inherited_field(value: dict) -> str:
+    # The pinned 26.10.0.133078 ShowWSResponse uses an implicit proto3 bool.
+    # Its JSON writer omits false. Project and global fallback emit true.
+    if "inherited" not in value:
+        return "omitted"
+    if value["inherited"] is False:
+        return "explicit-false"
+    if value["inherited"] is True:
+        return "explicit-true"
+    return "invalid"
+
+
 def period_observation(value: dict, baseline: dict, server_matches: bool) -> dict:
     """Redacted diagnostic only: never persist response values or qualify a period."""
     updated = value.get("updatedAt")
     valid_timestamp = (type(updated) is int or isinstance(updated, str) and
                        re.fullmatch(r"[1-9][0-9]{0,19}", updated) is not None) and int(updated) > 0
+    field = inherited_field(value)
     return {"schema": "cq-sonar-period-observation/1", "server_matches": server_matches,
             "project_matches": value.get("projectKey") == "cq",
             "branch_matches": value.get("branchKey") == baseline.get("branch"),
             "type_matches": value.get("type") == "SPECIFIC_ANALYSIS",
             "analysis_matches": value.get("value") == baseline.get("analysis_uuid"),
-            "not_inherited": value.get("inherited") is False,
+            "inherited_field": field,
+            "not_inherited": server_matches and field in {"omitted", "explicit-false"},
             "updated_at_valid": valid_timestamp, "qualified": False}
 
 
@@ -326,8 +340,11 @@ def period_receipt(value: dict, baseline: dict) -> dict:
     validate_identity(baseline.get("source", {}))
     uuid = baseline.get("analysis_uuid")
     require(isinstance(uuid, str) and UUID.fullmatch(uuid) is not None)
-    require(value.get("projectKey") == "cq" and value.get("branchKey") == baseline.get("branch"))
-    require(value.get("type") == "SPECIFIC_ANALYSIS" and value.get("value") == uuid and value.get("inherited") is False)
+    branch = baseline.get("branch")
+    require(isinstance(branch, str) and BRANCH.fullmatch(branch) is not None)
+    require(value.get("projectKey") == "cq" and value.get("branchKey") == branch)
+    require(value.get("type") == "SPECIFIC_ANALYSIS" and value.get("value") == uuid)
+    require(inherited_field(value) in {"omitted", "explicit-false"})
     updated = value.get("updatedAt")
     require(type(updated) is int or isinstance(updated, str) and re.fullmatch(r"[1-9][0-9]{0,19}", updated) is not None)
     require(int(updated) > 0)

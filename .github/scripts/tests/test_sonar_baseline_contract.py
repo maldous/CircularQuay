@@ -356,7 +356,8 @@ class SonarBaselineContracts(unittest.TestCase):
         self.assertEqual(json.loads(data), {
             "schema": "cq-sonar-period-observation/1", "server_matches": True,
             "project_matches": False, "branch_matches": True, "type_matches": False,
-            "analysis_matches": False, "not_inherited": False, "updated_at_valid": False,
+            "analysis_matches": False, "inherited_field": "explicit-true",
+            "not_inherited": False, "updated_at_valid": False,
             "qualified": False,
         })
 
@@ -396,6 +397,31 @@ class SonarBaselineContracts(unittest.TestCase):
                 BASE.period_receipt(period() | {key: value}, baseline())
         with self.assertRaises(ValueError):
             BASE.period_receipt(period(), baseline() | {"qualified": True})
+
+    def test_period_accepts_pinned_default_false_omission_only_with_owned_readback(self):
+        omitted = period()
+        del omitted["inherited"]
+        record = self.file("period-baseline", baseline())
+        server = self.file("period-server", SERVER)
+        output = str(self.root / "period-accepted")
+        self.call(["period", self.file("omitted-inherited", omitted), record, server, output])
+        self.assertEqual(BASE.period_receipt(period(), baseline()), json.loads(Path(output).read_text()))
+        observed = json.loads(Path(output + ".observation.json").read_text())
+        self.assertEqual("omitted", observed["inherited_field"])
+        self.assertTrue(observed["not_inherited"])
+        self.assertFalse(observed["qualified"])
+
+        wrong_version = SERVER | {"version": "26.10.0.133079"}
+        refused = str(self.root / "unverified-server")
+        self.call(["period", self.file("same-period", omitted), record,
+                   self.file("wrong-server-version", wrong_version), refused], status=2)
+        self.assertFalse(Path(refused).exists())
+        for malformed in (True, None, 0, 1, "false"):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                BASE.period_receipt(omitted | {"inherited": malformed}, baseline())
+        for key in ("branchKey", "projectKey", "type", "value", "updatedAt"):
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                BASE.period_receipt({k: v for k, v in omitted.items() if k != key}, baseline())
 
     def test_current_correspondence_keeps_distinct_revision_uuid_server_and_chronology(self):
         previous = baseline_inputs()[3]["analyses"][0]

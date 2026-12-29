@@ -682,8 +682,10 @@ produce_ancestor_baseline() {
   baseline_get server '/api/system/status' || return 1
   baseline_contract period "$baseline_state/period.json" "$evidence/baseline-analysis.json" \
     "$baseline_state/server.json" "$evidence/baseline-period.json" || return 1
-  if test "$post_status" != 0 || test "$post_http" != 204; then
+  # Pinned SetAction commits without writing a response, leaving HTTP 200.
+  if test "$post_status" != 0 || test "$post_http" != 200 || test -s "$baseline_state/set-response"; then
     fail "baseline-setting-transport-not-clean"
+    return 1
   fi
   # Retain only sanitized identities/outcomes; never the private
   # token/config, source worktree, raw scanner output or raw API data.
