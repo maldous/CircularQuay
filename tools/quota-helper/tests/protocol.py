@@ -3,6 +3,7 @@ import array
 import contextlib
 import os
 from pathlib import Path
+import signal
 import socket
 import struct
 import sys
@@ -92,6 +93,25 @@ class NativeProtocol(unittest.TestCase):
         for fixture in ("not-accounted", "not-enforced"):
             with self.subTest(fixture=fixture):
                 self.assertEqual(self.exchange(fixture), failure(2))
+
+    def test_watchdog_resets_ignored_and_blocked_alarm(self):
+        binary = str(BUILD / "cq-quota-helper")
+        client, server = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with client, server:
+            previous = signal.signal(signal.SIGALRM, signal.SIG_IGN)
+            try:
+                pid = os.posix_spawn(binary, [binary], {}, setsigmask={signal.SIGALRM},
+                                     file_actions=[(os.POSIX_SPAWN_DUP2, server.fileno(), 4)])
+            finally:
+                signal.signal(signal.SIGALRM, previous)
+            server.close()
+            client.settimeout(8)
+            try:
+                self.assertEqual(client.recv(1), b"")
+            finally:
+                client.close()
+                _, status = os.waitpid(pid, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGALRM)
 
     def test_installed_kernel_readback(self):
         response = self.exchange(None)
