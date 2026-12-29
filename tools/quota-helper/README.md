@@ -72,6 +72,9 @@ data, transport errors and nonzero exits without retrying on a different path.
 
 ## Release boundaries
 
+See the [proposed installation contract](INSTALLATION.md) for artifact binding,
+operator custody, descriptor isolation, upgrades and rollback.
+
 Before routing production calls, independently verify the compiler and Linux
 headers, signed artifact provenance, SBOM, reproducibility, native filesystem
 results, parent integration and every intended architecture. Authenticate the
