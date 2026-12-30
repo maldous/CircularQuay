@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { registerHooks } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, symlink, mkdir, open, lstat, rm, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -177,4 +178,171 @@ test('actual owned-report verifier CLI enters its tracked module with success an
   const malformed = await runCli(entry, [file], { cwd: root });
   assert.equal(malformed.error, undefined); assert.equal(malformed.signal, null); assert.notEqual(malformed.status, 0);
   assert.match(malformed.stderr, /coverage validation failed: coverage report is not valid JSON/);
+});
+
+const sdkEntry = new URL('../sdk/conformance/typescript-mcp.mjs', import.meta.url);
+const sdkPaths = Object.freeze({
+  CQ_EXECUTABLE: 'inert-executable', CQ_CONFIG: 'inert-config', CQ_STATE_DIRECTORY: 'inert-state',
+});
+const sdkImports = [
+  '@modelcontextprotocol/sdk/client/index.js', '@modelcontextprotocol/sdk/client/stdio.js',
+  '@modelcontextprotocol/sdk/types.js', new URL('../sdk/typescript/dist/index.js', import.meta.url).href,
+];
+const sdkStubKey = 'cq.sdk-conformance.test-dependencies';
+
+// Redirect only this entry's dependency lookups. Leave its source, the
+// assertion library, the host environment and unrelated imports untouched.
+async function withSyntheticConsumer(dependencies, check) {
+  const source = [`const d = globalThis[${JSON.stringify(sdkStubKey)}];`,
+    ...Object.keys(dependencies).map(key => `export const ${key} = d.${key};`)].join('\n');
+  const stub = `data:text/javascript,${encodeURIComponent(source)}`;
+  const allowed = new Set(['node:module', 'node:process', ...sdkImports]);
+  assert.equal(Object.hasOwn(globalThis, sdkStubKey), false);
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL !== sdkEntry.href || specifier === 'node:assert/strict') {
+        return nextResolve(specifier, context);
+      }
+      assert.ok(allowed.has(specifier), `unexpected conformance import: ${specifier}`);
+      return { url: stub, shortCircuit: true };
+    },
+  });
+  try {
+    globalThis[sdkStubKey] = dependencies;
+    await check(await import(sdkEntry.href));
+  } finally {
+    hooks.deregister();
+    delete globalThis[sdkStubKey];
+  }
+}
+
+function inertSdk(t) {
+  let expire = false;
+  const events = [];
+  const activeTimers = new Set();
+  const signal = new AbortController().signal;
+  const closed = new Error('synthetic close rejection');
+  const disclosure = 'synthetic-only-not-a-credential';
+  const schema = Object.freeze({ fixture: 'result schema' });
+  const adapter = Object.freeze({ fixture: 'adapter' });
+  let session;
+  let transport;
+  let timer;
+  const schedule = t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    assert.equal(delay, 30_000);
+    timer = { callback };
+    activeTimers.add(timer);
+    return timer;
+  });
+  const clear = t.mock.method(globalThis, 'clearTimeout', handle => {
+    assert.ok(activeTimers.delete(handle), 'conformance cleared its own outstanding timer');
+  });
+  const deadline = t.mock.method(AbortSignal, 'timeout', delay => {
+    assert.equal(delay, 30_000);
+    events.push('deadline');
+    return signal;
+  });
+
+  class StdioClientTransport {
+    constructor(options) {
+      assert.deepEqual(options, {
+        command: sdkPaths.CQ_EXECUTABLE,
+        args: ['--config', sdkPaths.CQ_CONFIG, '--state-dir', sdkPaths.CQ_STATE_DIRECTORY, 'mcp', 'serve', '--transport', 'stdio'],
+        env: {},
+      });
+      transport = this;
+    }
+  }
+  class Client {
+    constructor(identity) {
+      assert.deepEqual(identity, { name: 'cq-sdk-conformance', version: '1.0.0' });
+      session = this;
+    }
+    async connect(selected) {
+      assert.equal(selected, transport);
+      events.push('connect');
+      if (expire) {
+        const callback = timer.callback;
+        queueMicrotask(callback);
+        await new Promise(() => {});
+      }
+    }
+    async close() {
+      events.push('close');
+      if (expire) throw closed;
+    }
+  }
+  class CqError extends Error {
+    category = 'denied';
+  }
+  class CqClient {
+    constructor(selected) { assert.equal(selected, adapter); }
+    async discoverTools(options) {
+      assert.deepEqual(options, { signal });
+      events.push('discover');
+      return ['read_secret', 'get_status', 'list_workloads'].map(name => ({ name }));
+    }
+    async listWorkloads(options) {
+      assert.deepEqual(options, { signal });
+      events.push('list');
+      return ['demo'];
+    }
+    async getStatus(workload, options) {
+      assert.deepEqual(options, { signal });
+      events.push(`status:${workload}`);
+      if (workload === 'not-granted') throw new CqError();
+      return { workload };
+    }
+    disclosure() {
+      return { async readSecret(workload, key, options) {
+        assert.deepEqual([workload, key, options], ['demo', 'DEMO_API_KEY', { signal }]);
+        events.push('read inert disclosure');
+        return { toString: () => '[redacted]', reveal: () => disclosure };
+      } };
+    }
+  }
+  return {
+    activeTimers, events,
+    expireConnection() { expire = true; },
+    restore() { deadline.mock.restore(); clear.mock.restore(); schedule.mock.restore(); },
+    dependencies: {
+      env: { ...sdkPaths },
+      Client, StdioClientTransport, CqClient, CqError, CallToolResultSchema: schema,
+      createRequire(url) {
+        assert.equal(url.href, new URL('../sdk/typescript/package.json', import.meta.url).href);
+        return { resolve(specifier) { assert.ok(sdkImports.slice(0, 3).includes(specifier)); return specifier; } };
+      },
+      officialMCPAdapter(actualSession, actualSchema) {
+        assert.equal(actualSession, session);
+        assert.equal(actualSchema, schema);
+        return adapter;
+      },
+    },
+  };
+}
+
+test('the SDK conformance entry validates inputs, deadlines and denial with an inert consumer', { timeout: 5000 }, async t => {
+  const fixture = inertSdk(t);
+  try {
+    await withSyntheticConsumer(fixture.dependencies, async ({ runConformance }) => {
+      assert.deepEqual(fixture.events, ['deadline', 'connect', 'discover', 'list', 'status:demo', 'read inert disclosure', 'status:not-granted', 'close']);
+      assert.equal(fixture.activeTimers.size, 0);
+      fixture.events.length = 0;
+
+      for (const missing of Object.keys(sdkPaths)) {
+        const { env } = fixture.dependencies;
+        delete env[missing];
+        await assert.rejects(runConformance(), /missing synthetic conformance paths/);
+        env[missing] = sdkPaths[missing];
+      }
+      assert.deepEqual(fixture.events, []);
+
+      fixture.expireConnection();
+      await assert.rejects(runConformance(), /conformance timeout: connect/);
+      assert.deepEqual(fixture.events, ['deadline', 'connect', 'close']);
+      assert.equal(fixture.activeTimers.size, 0);
+    });
+  } finally {
+    fixture.restore();
+  }
 });
