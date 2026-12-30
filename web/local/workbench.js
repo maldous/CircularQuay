@@ -2,9 +2,15 @@ import { parseDocument } from './schema-tools.js';
 import { brandMarkup } from '../ui.js';
 const h = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const copy = value => JSON.parse(JSON.stringify(value));
-const zones = ['UTC', ...(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : ['Australia/Melbourne', 'America/Los_Angeles', 'Europe/London', 'Asia/Tokyo'])];
 const providers = ['Local .env', 'Local JSON', 'SOPS / age', 'OpenBao', 'Vault', 'AWS Secrets Manager', 'AWS SSM', 'Azure Key Vault', 'Google Secret Manager', 'Doppler', 'Infisical', 'Bitwarden', 'Akeyless', '1Password'];
 const profiles = ['personal-local / age-local-v1', 'studio-hosted / kms-demo-v1', 'release-hosted / age-demo-v2'];
+
+function discoverTimeZones() {
+  const supported = typeof Intl.supportedValuesOf === 'function'
+    ? Intl.supportedValuesOf('timeZone')
+    : ['Australia/Melbourne', 'America/Los_Angeles', 'Europe/London', 'Asia/Tokyo'];
+  return ['UTC', ...supported];
+}
 
 // Browser-only window interpretation. Reject DST gaps instead of silently changing
 // the declared wall time. Ambiguous fall-back times need explicit UTC in this demo.
@@ -73,6 +79,7 @@ export function workbench(root, state, hooks) {
   let message = '';
   let messageError = false;
   let tab = 'value';
+  let zones;
   const log = text => { data.log.unshift(text); data.log = data.log.slice(0, 30); };
   const persist = () => { hooks.save(); };
   const dirty = flag => { edited = flag; hooks.changed(flag); };
@@ -84,9 +91,10 @@ export function workbench(root, state, hooks) {
   const fail = text => { message = text; messageError = true; render(); };
   function markChanged(event) {
     const target = event.target;
-    if (!draft || !target.name) return;
+    if (!draft || !target.name || !root.contains(event.currentTarget)) return false;
     draft[target.name] = target.type === 'checkbox' ? target.checked : target.value;
     dirty(true);
+    return true;
   }
 
   function inspector() {
@@ -96,7 +104,7 @@ export function workbench(root, state, hooks) {
     const issues = problems([draft]);
     let fields;
     if (tab === 'value') fields = `<fieldset ${locked ? 'disabled' : ''}>${input('Variable name', 'name', 'text', 'required pattern="[A-Za-z_][A-Za-z0-9_]*"')}${select('Value kind', 'kind', ['Literal', 'Provider reference'])}<label>${draft.kind === 'Literal' ? 'Local value (masked)' : 'Synthetic local placeholder (masked)'}<div class="wb-value"><input name="value" type="${reveal ? 'text' : 'password'}" value="${h(draft.value)}" autocomplete="off" spellcheck="false"><button type="button" data-wb="reveal">${reveal ? 'Mask' : 'Reveal'}</button></div></label>${input('Exact resource / field reference', 'resource')}${select('Provider', 'provider', providers)}${select('Key profile / key ID', 'profile', profiles)}<div class="wb-two">${select('Resolution mode', 'mode', ['local', 'remote', 'hybrid'])}${select('Key custody', 'custody', ['Local age', 'Hosted software KMS + age', 'Independent KMS required', 'HSM required'])}</div><label class="check-label"><input name="required" type="checkbox" ${draft.required ? 'checked' : ''}> Required before complete activation</label><label class="check-label"><input name="fallback" type="checkbox" ${draft.fallback ? 'checked' : ''}> Hybrid: explicitly permit availability-only snapshot</label></fieldset><p class="wb-help">All provider results are synthetic. Local age / hosted age / KMS are distinct. Retained keys or plaintext cannot be recalled.</p>`;
-    else if (tab === 'window') fields = `<fieldset ${locked ? 'disabled' : ''}><h3>Availability window</h3>${input('Available from', 'start', 'datetime-local', 'required')}${input('Available until', 'end', 'datetime-local', 'required')}${select('Time zone', 'zone', zones)}<p class="wb-help">Wall times use the selected IANA zone, including DST. Parent windows intersect; a local setting cannot widen authority. This is a local design simulation.</p>${windowPreview(draft)}<div class="wb-two">${select('Environment', 'environment', state.collections.environments.rows.map(e => e.name))}${select('Group association', 'group', ['Personal', 'Engineering', 'Operations', 'Engineering + Operations'])}</div></fieldset>`;
+    else if (tab === 'window') fields = `<fieldset ${locked ? 'disabled' : ''}><h3>Availability window</h3>${input('Available from', 'start', 'datetime-local', 'required')}${input('Available until', 'end', 'datetime-local', 'required')}${select('Time zone', 'zone', zones ??= discoverTimeZones())}<p class="wb-help">Wall times use the selected IANA zone, including DST. Parent windows intersect; a local setting cannot widen authority. This is a local design simulation.</p>${windowPreview(draft)}<div class="wb-two">${select('Environment', 'environment', state.collections.environments.rows.map(e => e.name))}${select('Group association', 'group', ['Personal', 'Engineering', 'Operations', 'Engineering + Operations'])}</div></fieldset>`;
     else fields = `<h3>Effective value & provenance</h3><div class="wb-effective"><code>${value === null ? 'CONFLICT — no effective value' : reveal ? h(value) : '••••••••'}</code><button type="button" data-wb="reveal">${reveal ? 'Mask' : 'Reveal'}</button></div><dl class="wb-provenance"><dt>Organization</dt><dd>${draft.origin === 'Organization locked' ? 'Locked · demo-r1' : 'Security floors · no authority widening'}</dd><dt>Group</dt><dd>${h(draft.group)} ${draft.origin === 'Conflicting group defaults' ? '· au-east ≠ eu-west' : ''}</dd><dt>Profile / key</dt><dd>${h(draft.profile)}</dd><dt>Source</dt><dd>${h(draft.provider)} ${h(draft.resource)}</dd><dt>Effective origin</dt><dd>${h(draft.origin)}</dd><dt>Revision</dt><dd>${h(draft.revision)} · local simulation</dd></dl>${draft.origin === 'Conflicting group defaults' ? select('Approved conflict resolution (simulation)', 'resolution', ['none', 'approved-demo-au', 'approved-demo-eu']) : `<fieldset ${locked ? 'disabled' : ''}><label class="check-label"><input name="override" type="checkbox" ${draft.override ? 'checked' : ''}> Use local override (where allowed)</label><p>Inherited value: ${draft.inherited ? reveal ? h(draft.inherited) : '••••••••' : 'No scalar inherited'}. Parent locks remain in force.</p></fieldset>`}<p class="wb-help">Approved demo resolution represents a separately authorized central revision, not end-user authority to override a conflict.</p>`;
     return `<section class="wb-inspector" aria-label="Guided variable inspector"><div class="wb-inspector-head"><div><small>GUIDED INSPECTOR</small><h2>${h(draft.name || 'New variable')}</h2></div><span class="badge ${locked ? 'warn' : ''}">${locked ? 'Inherited · locked' : edited ? 'Unsaved draft' : 'Saved row'}</span></div><div class="wb-tabs" role="tablist" aria-label="Variable details">${[['value', 'Value & source'], ['window', 'Availability'], ['inherit', 'Inheritance']].map(([key, name]) => `<button type="button" role="tab" aria-selected="${key === tab}" data-wb="tab" data-tab="${key}">${name}</button>`).join('')}</div><form id="wb-row-form">${fields}${issues.length ? `<div class="wb-issues" role="status">${issues.map(i => `<p>${h(i)}</p>`).join('')}</div>` : '<p class="wb-valid">Row checks pass · full native checks remain separate</p>'}<div class="wb-inspector-actions"><button ${locked ? 'disabled' : ''}>Save row</button><button type="button" class="quiet" data-wb="discard">Discard</button><button type="button" class="danger" data-wb="delete" ${locked ? 'disabled' : ''}>Delete</button></div></form></section>`;
   }
@@ -119,7 +127,7 @@ export function workbench(root, state, hooks) {
     const on = (id, event, fn) => document.getElementById(id)?.addEventListener(event, fn);
     root.querySelector('.wb-tabs')?.addEventListener('keydown', event => { if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const tabs = ['value', 'window', 'inherit']; tab = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[2] : tabs[(tabs.indexOf(event.target.dataset.tab || tab) + (event.key === 'ArrowRight' ? 1 : 2)) % 3]; render(); root.querySelector('[role=tab][aria-selected=true]').focus(); });
     on('wb-row-form', 'input', markChanged);
-    on('wb-row-form', 'change', event => { markChanged(event); if (event.target.tagName === 'SELECT') render(); });
+    on('wb-row-form', 'change', event => { if (markChanged(event) && event.target.tagName === 'SELECT') render(); });
     on('wb-row-form', 'submit', event => { event.preventDefault(); saveRow(); });
     on('wb-search', 'input', event => { query = event.target.value; render(); const el = document.querySelector('#wb-search'); el.focus(); el.setSelectionRange(query.length, query.length); });
     on('wb-filter', 'change', event => { statusFilter = event.target.value; render(); });
@@ -166,7 +174,7 @@ export function workbench(root, state, hooks) {
       if (!currentRows().length) errors.push('Select at least one configured variable.');
       if (errors.length) { data.validated = false; log(`Candidate denied: ${errors.length} validation issue(s); generation ${data.generation} preserved.`); persist(); fail(errors.join(' ')); return; }
       if (action === 'validate') { data.validated = true; log('Local model checks passed: names, references, windows, conflicts and custody requirements. Native/schema/provider checks remain separate.'); persist(); pulse('Local candidate checks passed. No source read, native validation or network request.'); return; }
-      const now = Date.parse(data.evaluation + ':00Z');
+      const now = data.evaluation === '' ? NaN : Date.parse(data.evaluation + ':00Z');
       const outside = currentRows().filter(row => row.required && (now < instant(row.start, row.zone) || now >= instant(row.end, row.zone)));
       if (!Number.isFinite(now) || outside.length) { log('Window denial: no complete required candidate at selected preview time; previous generation preserved.'); persist(); fail(!Number.isFinite(now) ? 'Select a valid preview time in UTC.' : 'Outside availability window at preview time: ' + outside.map(row => row.name).join(', ')); return; }
       if (data.fault !== 'none') {

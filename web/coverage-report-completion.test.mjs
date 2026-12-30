@@ -141,6 +141,21 @@ test('entry detection recognizes the actual verifier through an owned symlink ra
   assert.equal(await V.isMain(''), false); assert.equal(await V.isMain(join(root, 'missing')), false);
   assert.equal(await V.isMain(fileURLToPath(import.meta.url)), false);
   await assert.rejects(V.isMain('\0'), { code: 'ERR_INVALID_ARG_VALUE' });
+
+  // Invoking the verifier via a directory alias must still reject incomplete evidence.
+  const previous = process.argv;
+  const file = join(root, 'coverage.json');
+  try {
+    process.argv = [process.execPath, alias, file];
+    const incomplete = report();
+    delete incomplete[source].b.b;
+    await writeFile(file, JSON.stringify(incomplete));
+    await assert.rejects(V.verifyEntry(), /branch.*must not be empty/);
+    await writeFile(file, JSON.stringify(report()));
+    await V.verifyEntry();
+  } finally {
+    process.argv = previous;
+  }
 });
 
 test('actual owned-report verifier CLI enters its tracked module with success and refusal exit evidence', async t => {

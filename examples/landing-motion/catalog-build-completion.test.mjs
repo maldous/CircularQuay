@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { buildMotionCatalog, isBuildEntry } from './build-motion-catalog.mjs';
 import { integrationAttribute, providerChoices, validateIntegrations } from './render-integrations.mjs';
 import { renderSitePages } from './render-site-pages.mjs';
@@ -264,4 +266,39 @@ test('build entry follows an owned directory symlink in either identity', async 
   const linkedEntry = path.join(alias, 'entry.mjs');
   assert.equal(await isBuildEntry(pathToFileURL(entry), linkedEntry), true);
   assert.equal(await isBuildEntry(pathToFileURL(linkedEntry), entry), true);
+});
+
+test('motion builder refuses a blank or non-text display name before replacing output', async t => {
+  const fixture = await motionFixture(t);
+  const target = path.join(fixture.root, 'motion-catalog.js');
+  await buildMotionCatalog(fixture.root);
+  const before = await readFile(target);
+  for (const name of ['   ', 123]) {
+    fixture.config.shortNames.custom = name;
+    await saveJSON(fixture.root, 'motion-catalog.config.json', fixture.config);
+    await assert.rejects(buildMotionCatalog(fixture.root), /Invalid descriptor custom/);
+    assert.deepEqual(await readFile(target), before);
+  }
+});
+
+test('offline static entry points validate tracked inputs and preserve their output bytes', async () => {
+  const run = promisify(execFile);
+  const env = {};
+  for (const key of ['NODE_V8_COVERAGE', 'SystemRoot']) {
+    if (Object.hasOwn(process.env, key)) env[key] = process.env[key];
+  }
+  const cases = [
+    ['build-motion-catalog.mjs', ['--check'], 'motion-catalog.js', ''],
+    ['render-integrations.mjs', [], 'integrations.json', '113 catalog entries/108 SVGs, 30 login providers verified.\n'],
+    ['render-site-pages.mjs', ['--check'], 'sitemap.xml', 'Checked 12 static site files.\n'],
+  ];
+  for (const [script, options, output, message] of cases) {
+    const target = new URL(output, import.meta.url);
+    const before = await readFile(target);
+    const { stdout, stderr } = await run(process.execPath, [fileURLToPath(new URL(script, import.meta.url)), ...options],
+      { env, timeout: 10_000 });
+    assert.equal(stdout, message);
+    assert.equal(stderr, '');
+    assert.deepEqual(await readFile(target), before);
+  }
 });

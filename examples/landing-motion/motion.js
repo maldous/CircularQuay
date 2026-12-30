@@ -128,9 +128,7 @@ export function createStoryReferenceMatcher(references) {
     normaliseStoryWord(words[index + offset] || '') === part));
 }
 
-function setStory(activeIndex, complete, suppliedRefs, candidate = session, live = true) {
-  if (!candidate) return;
-  const refs = suppliedRefs ?? { story, prefix: storyPrefix, clauses: storyClauses, alternative: storyAlternative };
+function setStory(candidate, activeIndex, complete, refs = { story, prefix: storyPrefix, clauses: storyClauses, alternative: storyAlternative }, live = true) {
   const key = `${candidate.id}:${activeIndex}:${complete}`;
   if (live && key === renderedStoryKey) return;
   if (live) renderedStoryKey = key;
@@ -213,10 +211,10 @@ function reserveStoryHeight() {
   };
   let maximum = 0;
   for (const candidate of storyReservationSessions(variantPools(), measure)) {
-    setStory(candidate.clauses.length - 1, false, refs, candidate, false);
+    setStory(candidate, candidate.clauses.length - 1, false, refs, false);
     maximum = Math.max(maximum, probe.getBoundingClientRect().height);
     refs.alternative.style.animation = 'none'; refs.alternative.style.fontWeight = '850';
-    setStory(candidate.clauses.length - 1, true, refs, candidate, false);
+    setStory(candidate, candidate.clauses.length - 1, true, refs, false);
     maximum = Math.max(maximum, probe.getBoundingClientRect().height);
     refs.alternative.style.fontWeight = '650';
   }
@@ -347,7 +345,7 @@ function beginSession(next, complete = false, animate = false, applyIcons = true
   // Session setup does not wait for icon readiness; queued transitions await
   // applySelection before entering this function with applyIcons=false.
   if (applyIcons) void applySelection(session.selection, animate);
-  setStory(complete ? session.clauses.length - 1 : 0, complete);
+  setStory(session, complete ? session.clauses.length - 1 : 0, complete);
   if (complete) { updateWordReveals(session.clauses.length - 1, 1, true); showDelivered(); revealStory(); }
 }
 async function queueNextSession() {
@@ -387,7 +385,7 @@ function paintSession() {
   if (!session || isReducedMotion()) { setActiveRoute(null); hub?.style.setProperty('--activity', '0'); return; }
   if (motionEnabled() && !preparingSession) revealStory();
   const state = sessionStep(session, sessionElapsed);
-  setStory(state.clauseIndex, state.settled);
+  setStory(session, state.clauseIndex, state.settled);
   const route = routes.find(item => item.id === state.leg.route);
   if (!route?.samples.length || state.settled) {
     updateWordReveals(state.clauseIndex, state.clauseProgress, state.settled);
@@ -450,7 +448,25 @@ journey?.addEventListener('focusin', () => { pausedByFocus = true; updateFrame()
 journey?.addEventListener('focusout', () => { pausedByFocus = false; updateFrame(); });
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.defaultPrevented) { pausedByEscape = !pausedByEscape; updateFrame(); } });
 document.addEventListener('visibilitychange', updateFrame);
-window.addEventListener('appearance:reduced-motion', () => { if (root.dataset.layoutReady !== 'true') return; if (isReducedMotion()) { const staticSession = staticScenario(variantPools()); void preload(staticSession.selection).then(ready => { if (ready) { beginSession(staticSession, true); paintSession(); } updateFrame(); }).catch(() => updateFrame()); } else updateFrame(); });
+window.addEventListener('appearance:reduced-motion', () => {
+  if (root.dataset.layoutReady !== 'true') return;
+  if (isReducedMotion()) {
+    const staticSession = staticScenario(variantPools());
+    void preload(staticSession.selection).then(ready => {
+      // Preserve the running story if the preference changed during preload.
+      if (!isReducedMotion()) return;
+      if (ready) {
+        beginSession(staticSession, true);
+        paintSession();
+      }
+      updateFrame();
+    }).catch(() => {
+      if (isReducedMotion()) updateFrame();
+    });
+  } else {
+    updateFrame();
+  }
+});
 window.addEventListener('resize', scheduleStoryReservation, { passive: true });
 window.addEventListener('localechange', invalidateStoryReservation);
 const resizeObserver = new ResizeObserver(() => { geometryDirty = true; if (!motionEnabled()) refreshGeometry(); });

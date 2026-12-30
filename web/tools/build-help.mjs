@@ -1,10 +1,11 @@
-import { readFile, writeFile, mkdir, readdir, unlink, realpath } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { validate } from '../local/schema-tools.js';
 import { buildHelpPostings } from '../help-search.js';
+import { isDirectEntry, runDirectEntry } from './direct-entry.mjs';
 
 // Check mode compares all authored artifacts and never creates, writes or deletes.
 // The default publishing path retains its original writeFile bytes/options.
@@ -72,9 +73,10 @@ export async function buildHelp(root, { check = false } = {}) {
   return `${check ? 'Verified' : 'Built'} ${catalog.length} public help articles; catalog ${catalogAsset.bytes} bytes, full-text index ${indexAsset.bytes} bytes. Content ${contentVersion}.`;
 }
 
-export async function isHelpBuildEntry(entry = process.argv[1]) {
-  if (!entry) return false;
-  try { return await realpath(entry) === await realpath(fileURLToPath(import.meta.url)); }
-  catch (error) { if (error.code === "ENOENT") return false; throw error; }
+export function isHelpBuildEntry(entry) {
+  return isDirectEntry(import.meta.url, entry);
 }
-if (await isHelpBuildEntry()) console.log(await buildHelp(fileURLToPath(new URL("..", import.meta.url)), { check: process.argv.includes("--check") }));
+
+await runDirectEntry(import.meta.url, async () => {
+  console.log(await buildHelp(fileURLToPath(new URL('..', import.meta.url)), { check: process.argv.includes('--check') }));
+});

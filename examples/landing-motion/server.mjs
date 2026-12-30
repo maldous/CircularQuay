@@ -148,6 +148,21 @@ function reply(response, status, body = '') {
   response.end(body);
 }
 
+// HEAD and GET share the same representation metadata. Only GET consumes
+// the rendered buffer or opens the response stream.
+function sendAsset(request, response, file, rendered, details) {
+  const type = contentTypes[extname(file)] || 'application/octet-stream';
+  response.writeHead(200, {
+    ...securityHeaders,
+    'Cache-Control': 'no-store',
+    'Content-Length': rendered ? rendered.length : details.size,
+    'Content-Type': type,
+  });
+  if (request.method === 'HEAD') return response.end();
+  if (rendered) return response.end(rendered);
+  createReadStream(file).pipe(response);
+}
+
 export async function handleRequest(request, response) {
   if (!['GET', 'HEAD'].includes(request.method || '')) return reply(response, 405, 'Method Not Allowed');
 
@@ -172,16 +187,7 @@ export async function handleRequest(request, response) {
     const rendered = SITE_PAGE_FILES.includes(asset) ? await readSitePage(asset) : null;
     const details = rendered ? null : await stat(file);
     if (details && !details.isFile()) return reply(response, 404, 'Not Found');
-    const type = contentTypes[extname(file)] || 'application/octet-stream';
-    response.writeHead(200, {
-      ...securityHeaders,
-      'Cache-Control': 'no-store',
-      'Content-Length': rendered ? rendered.length : details.size,
-      'Content-Type': type,
-    });
-    if (request.method === 'HEAD') return response.end();
-    if (rendered) return response.end(rendered);
-    createReadStream(file).pipe(response);
+    return sendAsset(request, response, file, rendered, details);
   } catch {
     return reply(response, 404, 'Not Found');
   }
@@ -202,10 +208,15 @@ export function stopLandingPreview(server, signal, { exit = code => process.exit
   write(`Received ${signal}; closing landing-motion preview.\n`);
 }
 
-// Importing the closed route graph is no longer a request to start a listener.
-// Direct CLI still honors the original export-only switch and fixed loopback.
-if (process.argv[1] === fileURLToPath(import.meta.url) && !process.env.CQ_EXPORT_ROUTE_MAP) {
-  const server = startLandingPreview();
-  process.once('SIGINT', () => stopLandingPreview(server, 'SIGINT'));
-  process.once('SIGTERM', () => stopLandingPreview(server, 'SIGTERM'));
+export function runLandingPreviewEntry({
+  entry = process.argv[1], exportOnly = process.env.CQ_EXPORT_ROUTE_MAP,
+  start = startLandingPreview, stop = stopLandingPreview, signals = process,
+} = {}) {
+  if (entry !== fileURLToPath(import.meta.url) || exportOnly) return;
+  const server = start();
+  signals.once('SIGINT', () => stop(server, 'SIGINT'));
+  signals.once('SIGTERM', () => stop(server, 'SIGTERM'));
 }
+
+// Importing the closed route graph or generating its export never starts a listener.
+runLandingPreviewEntry();

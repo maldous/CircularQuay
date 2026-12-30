@@ -63,3 +63,19 @@ test('aliases sharing one public file use stable code-unit ordering in the uploa
   assert.match(await buildPublic({ ...graph, assets: reversed }, { check: true }), /Verified 902 routes/);
   assert.equal(await readFile(manifestPath, 'utf8'), initial);
 });
+
+test('a canonical alias without a destination file leaves the existing export intact', async t => {
+  const graph = await fixture(t);
+  await buildPublic(graph);
+  const manifestPath = path.join(graph.root, '.local/public-upload-manifest.json');
+  const exported = path.join(graph.root, '.public-dist/owned.js');
+  const manifest = await readFile(manifestPath);
+  const bytes = await readFile(exported);
+
+  graph.assets.set('/coverage-1', 'folder/..');
+  graph.canonicalHelpSources.set('folder/..', graph.canonical);
+  await assert.rejects(buildPublic(graph), /Unsafe export path/);
+  await assert.rejects(buildPublic(graph, { check: true }), /Unsafe export path/);
+  assert.deepEqual(await readFile(exported), bytes);
+  assert.deepEqual(await readFile(manifestPath), manifest);
+});

@@ -398,6 +398,26 @@ test('a returning preview rotates the previous identity and preserves narration 
   assert.equal(withContext.suffix, agent.suffix);
 });
 
+test('an incomplete identity pair leaves usable source cards visible and recovers when a mark returns', () => {
+  const primary = motionCatalog.identity[0];
+  const secondary = motionCatalog['identity-2'].find(item => item.asset !== primary.asset);
+  const pools = { ...motionCatalog, identity: [], 'identity-2': [secondary] };
+  const rotate = createVariantRotation({ variantPools: pools, random: () => 0 });
+
+  const incomplete = rotate();
+  assert.equal(incomplete.identity.name, 'illustrative example');
+  assert.equal(incomplete['identity-2'].id, secondary.id);
+  assert.ok(incomplete.local.asset && incomplete.remote.asset);
+  assert.notEqual(incomplete.local.asset, incomplete.remote.asset);
+
+  pools.identity = [primary];
+  const recovered = rotate();
+  assert.equal(recovered.identity.id, primary.id);
+  assert.equal(recovered['identity-2'].id, secondary.id);
+  assert.ok(recovered.local.asset && recovered.remote.asset);
+  assert.notEqual(recovered.local.asset, recovered.remote.asset);
+});
+
 test('a blank variant action does not obscure meaningful copy in the default story reservation', () => {
   const platform = { name: 'Example Deployment Platform', asset: 'platform.svg', action: '' };
   const alternate = { name: 'Preview', asset: 'preview.svg', action: 'preview a new release with {name}' };

@@ -18,34 +18,38 @@ export async function buildPublic({ root, assets, canonicalHelpSources, contentT
     throw new Error(`Expected ${expectedRouteCount} public routes from the canonical server map, found ${routes.length}`);
   }
 
-  const isInsideRoot = file => { const rest = relative(root, file); return rest === '' || rest !== '..' && !rest.startsWith('..' + sep) && !isAbsolute(rest); };
+  const isWithinDirectory = (directory, file) => {
+    const rest = relative(directory, file);
+    return rest !== '' && rest !== '..' && !rest.startsWith('..' + sep) && !isAbsolute(rest);
+  };
   const resolveSource = file => {
     const canonical = canonicalHelpSources.get(file);
     if (canonical) return canonical;
     const source = resolve(root, file);
-    if (!isInsideRoot(source)) throw new Error(`Unsafe public source path: ${file}`);
+    if (!isWithinDirectory(root, source)) throw new Error(`Unsafe public source path: ${file}`);
     return source;
   };
   const publicSourceBytes = (file, source) => SITE_PAGE_FILES.includes(file) ? sitePageReader(file) : readFile(source);
   const sha256 = buffer => createHash('sha256').update(buffer).digest('hex');
   const routeType = file => contentTypes[extname(file)] || 'application/octet-stream';
-  const compareCodeUnits = (left, right) => left < right ? -1 : left > right ? 1 : 0;
   const entriesByFile = new Map();
-  for (const entry of routes) {
-    const source = resolveSource(entry.file);
-    if (!entriesByFile.has(entry.file)) entriesByFile.set(entry.file, { source, routes: [] });
-    entriesByFile.get(entry.file).routes.push(entry.route);
+  for (const { file, route } of routes) {
+    if (!entriesByFile.has(file)) {
+      const source = resolveSource(file);
+      const destination = resolve(output, file);
+      if (!isWithinDirectory(output, destination)) throw new Error(`Unsafe export path: ${file}`);
+      entriesByFile.set(file, { source, destination, routes: [] });
+    }
+    entriesByFile.get(file).routes.push(route);
   }
 
   async function copyPublicFiles() {
     await rm(output, { recursive: true, force: true });
     await mkdir(output, { recursive: true });
     for (const [file, entry] of entriesByFile) {
-      const destination = resolve(output, file);
-      if (!isInsideRoot(destination.replace(output, root))) throw new Error(`Unsafe export path: ${file}`);
-      await mkdir(dirname(destination), { recursive: true });
-      if (SITE_PAGE_FILES.includes(file)) await writeFile(destination, await sitePageReader(file));
-      else await copyFile(entry.source, destination);
+      await mkdir(dirname(entry.destination), { recursive: true });
+      if (SITE_PAGE_FILES.includes(file)) await writeFile(entry.destination, await sitePageReader(file));
+      else await copyFile(entry.source, entry.destination);
     }
   }
 
@@ -58,7 +62,7 @@ export async function buildPublic({ root, assets, canonicalHelpSources, contentT
         bytes: sourceBytes.length,
         sha256: sha256(sourceBytes),
         mime: routeType(file),
-        routes: [...entry.routes].sort(compareCodeUnits),
+        routes: [...entry.routes].sort(),
       });
     }
     return {
@@ -78,8 +82,8 @@ export async function buildPublic({ root, assets, canonicalHelpSources, contentT
   }
 
   async function checkExport(current) {
-    for (const file of entriesByFile.keys()) {
-      const [source, exported] = await Promise.all([publicSourceBytes(file, resolveSource(file)), readFile(resolve(output, file))]);
+    for (const [file, { source: input, destination }] of entriesByFile) {
+      const [source, exported] = await Promise.all([publicSourceBytes(file, input), readFile(destination)]);
       if (!source.equals(exported)) throw new Error(`Exported bytes differ for ${file}`);
     }
     const [savedManifest, savedRoutes] = await Promise.all([readFile(manifestPath, 'utf8'), readFile(modulePath, 'utf8')]);

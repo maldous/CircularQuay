@@ -53,7 +53,13 @@ export async function buildMotionCatalog(root, { check = false } = {}) {
   const sourceIds = new Set(integrations.groups.flatMap(group => group.items.map(item => `${group.id}:${item.id}`)));
   const seen = new Set([...identity.map(item=>`identity:${item.id}`), ...sources.map(item=>`sources:${item.id}`), ...Object.values(applications).flat().map(item=>`applications:${item.id}`)]);
   if (seen.size !== sourceIds.size || [...sourceIds].some(id=>!seen.has(id))) throw new Error('Catalog coverage is incomplete or duplicated');
-  for (const item of all) { if (!assets.has(item.asset) || !item.action.includes(item.name) || !item.intent || item.intent.includes('unidentified')) throw new Error(`Invalid descriptor ${item.id}`); await access(path.join(root, item.asset), constants.R_OK); }
+  for (const item of all) {
+    if (typeof item.name !== 'string' || !item.name.trim() || !assets.has(item.asset)
+        || !item.action.includes(item.name) || !item.intent || item.intent.includes('unidentified')) {
+      throw new Error(`Invalid descriptor ${item.id}`);
+    }
+    await access(path.join(root, item.asset), constants.R_OK);
+  }
   // Store each descriptor once while retaining every pool's order and independent entries.
   const fields = ['id', 'group', 'name', 'fullName', 'asset', 'role', 'intent', 'action'];
   const descriptors = [];

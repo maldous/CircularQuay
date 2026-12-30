@@ -488,3 +488,69 @@ test('an unexpected initial search setup failure reports the fixed error state w
   assert.match(root.querySelector('.help-status').textContent, /could not load/); assert.equal(logged.length, 1); assert.equal(x.writes.length, 0);
   view.dispose();
 });
+
+test('owned complementary Help handles F1 without focus and on a nested schema control', async t => {
+  const { x, requests, importCount } = await localHelpLauncher(t, `
+    <main>Configuration preview<label data-help-schema="/sources/{id}">Source label
+      <input id="nested-field" value="Retained local label">
+    </label></main>`);
+  x.document.activeElement = null;
+  assert.equal(x.event(x.document, 'keydown', { key: 'F1' }).defaultPrevented, true);
+  await x.until(() => !!x.document.querySelector('.help-dialog[open] .help-body'));
+  const dialog = x.document.querySelector('.help-dialog');
+  assert.equal(dialog.querySelector('.help-page-link').href, '/help.html#policy');
+  assert.equal(x.document.activeElement, dialog.querySelector('#help-query'));
+  const before = dialog.querySelector('.help-article').innerHTML;
+  assert.notEqual(x.event(x.document, 'keydown', { key: 'F1' }).defaultPrevented, true);
+  assert.equal(dialog.querySelector('.help-article').innerHTML, before);
+  assert.equal(importCount(), 1);
+  dialog.querySelector('[data-help-close]').click();
+  assert.equal(dialog.open, false);
+  await checkHelpDestination(x, '#nested-field', 'F1', 'control-schema-sources-id-3c194d1c2858');
+  assert.equal(x.document.querySelector('#nested-field').value, 'Retained local label');
+  assert.equal(importCount(), 1);
+  assert.deepEqual(x.writes, []);
+  assert.ok(requests.every(row => row.path.startsWith('/help/generated/') || row.path === '/local/policy-schema.json'));
+});
+
+test('owned complementary Help leaves the disposed view untouched when a started search settles', async t => {
+  const x = browser(t);
+  const requests = [];
+  let release;
+  const index = new Promise(resolve => { release = resolve; });
+  globalThis.fetch = publicHelpFetcher(requests, { before: path => path.includes('/search-') ? index : Promise.resolve() });
+  const { mountHelp } = await load('help.js');
+  const root = x.document.querySelector('#app');
+  const view = mountHelp(root);
+  x.beforeRestore(() => { view.dispose(); release(); });
+  await ready(x, root);
+  const status = root.querySelector('.help-status');
+  const results = root.querySelector('.help-results');
+  const input = root.querySelector('#help-query');
+  input.value = 'TypeScript';
+  x.event(input, 'keydown', { key: 'Enter' });
+  await x.until(() => requests.some(row => row.path.includes('/search-')));
+  assert.equal(status.textContent, 'Searching locally…');
+  const retained = results.innerHTML;
+  view.dispose();
+  root.innerHTML = '<main>Current preview</main>';
+
+  const digestCompleted = watchDigest(t);
+  release();
+  await x.until(digestCompleted);
+  assert.equal(results.innerHTML, retained);
+  assert.equal(status.textContent, 'Searching locally…');
+  assert.equal(root.textContent, 'Current preview');
+  assert.deepEqual(x.writes, []);
+});
+
+test('owned complementary Help rejects a well-formed article descriptor in the search role', async () => {
+  const read = async uri => JSON.parse(await readFile(new URL(uri, import.meta.url)));
+  const manifest = await read('./help/generated/manifest.json');
+  const catalog = await read('.' + manifest.catalog.path);
+  const article = catalog.documents[0].article;
+  assert.equal(contract.validateHelpManifest(manifest), manifest);
+  assert.equal(contract.validateHelpAsset(article), article);
+  assert.throws(() => contract.validateHelpManifest({ ...manifest, search: article }), /unavailable or incompatible/);
+  assert.equal(contract.validateHelpManifest(manifest), manifest);
+});

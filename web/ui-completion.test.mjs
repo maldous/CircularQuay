@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
+import { createBrowserPresentation } from './presentation-preferences.js';
 import { browser, Element } from './coverage-dom-fixture.test.mjs';
 import { start, brandMarkup } from './ui.js';
 import { model as localModel } from './local/model.js';
@@ -25,6 +26,29 @@ function fixture(t, plane = 'local', options = {}) {
   x.beforeRestore(() => x.window.dispatchEvent({ type: 'pagehide' }));
   return { ...x, root, model, observed, node, route, action, change, submit, saved, notice: () => node('#notice').textContent };
 }
+
+test('an environment source shows no invented location in the guided source table', t => {
+  const policy = {
+    version: 1,
+    sources: {
+      environment: { type: 'env', resources: ['PREVIEW_LABEL'] },
+      account: { type: 'aws-sm', account: 'preview-account', region: 'us-east-1', resources: ['sample'], identity: 'ecs' },
+    },
+    workloads: { preview: { mode: 'online', bindings: [{ name: 'DISPLAY_LABEL', source: 'environment', resource: 'PREVIEW_LABEL' }] } },
+  };
+  const x = fixture(t, 'local', { configure(model) { model.policy = policy; } });
+  x.observed.hooks.save();
+  x.route('sources');
+  const rows = x.node('#table-content').querySelectorAll('tbody tr');
+  assert.equal(rows.length, 2);
+  const columns = row => row.querySelectorAll('td').slice(0, 3).map(cell => cell.textContent);
+  assert.deepEqual(columns(rows[0]), ['environment', 'env', '']);
+  assert.deepEqual(columns(rows[1]), ['account', 'aws-sm', 'preview-account']);
+  assert.deepEqual(rows.map(row => row.querySelector('.badge').textContent), ['not connected', 'not connected']);
+  assert.deepEqual(x.saved().policy, policy);
+  assert.deepEqual(x.saved().events, []);
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
 
 test('all genuine local routes render the declared synthetic boundary and delegate only local tools', t => {
   const x = fixture(t); const initial = structuredClone(x.observed.state.policy);
@@ -164,6 +188,41 @@ test('create/edit duplicate refusal/delete confirmation change only browser coll
   const created = collection.rows.at(-1); x.action('edit', `[data-id="${created.id}"]`); x.node('#record-form [name=name]').value = '<owned-edit>'; x.submit('#record-form'); await x.drain(); assert.equal(collection.rows.at(-1).name, '<owned-edit>'); assert.equal(x.root.querySelector('owned-edit'), null);
   x.action('edit', `[data-id="${created.id}"]`); x.action('delete', `[data-id="${created.id}"]`); x.submit('#confirmation'); await x.drain(); assert.equal(collection.rows.length, count);
   const audit = x.observed.state.events; assert.equal(audit.length, 3); assert.deepEqual(Object.keys(audit[0]).sort(), ['actor', 'id', 'name', 'outcome', 'target', 'time']); assert.ok(!JSON.stringify(audit).includes('owned-edit'));
+});
+
+test('unavailable saved preview records cannot open a misleading editor', t => {
+  const collections = structuredClone(localModel.collections);
+  delete collections.integrations.rows[0].id;
+  const key = 'cq.preview.v1.local';
+  const saved = JSON.stringify({ collections });
+  const x = fixture(t, 'local', { hash: '#/integrations', stored: { [key]: saved } });
+  const attempts = [];
+  for (const action of ['inspect', 'edit']) {
+    x.action(action, '[data-id=""]');
+    const dialog = x.node('#editor');
+    attempts.push([dialog.open, x.notice()]);
+    if (dialog.open) x.action('close-dialog');
+  }
+  assert.deepEqual(attempts, [
+    [false, 'This preview record is unavailable.'],
+    [false, 'This preview record is unavailable.'],
+  ]);
+  assert.equal(x.document.activeElement, x.node('#notice'));
+
+  const record = collections.integrations.rows[1];
+  x.action('inspect', `[data-id="${record.id}"]`);
+  assert.equal(x.node('#dialog-title').textContent, record.name);
+  assert.equal(x.node('#editor').querySelector('form'), null);
+  x.action('close-dialog');
+  x.action('edit', `[data-id="${record.id}"]`);
+  assert.equal(x.node('#record-form [name="name"]').value, record.name);
+  x.action('close-dialog');
+  x.action('create');
+  assert.equal(x.node('#dialog-title').textContent, 'Create a synthetic record');
+  assert.equal(x.node('#record-form [name="scope"]').value, '');
+  assert.equal(x.data.get(key), saved);
+  assert.deepEqual(x.writes, []);
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
 });
 
 test('the support draft editor presents multiline text and Cancel preserves the saved record', t => {
@@ -507,6 +566,7 @@ test('actual guided source/create/edit/delete and workload edit preserve a full 
 test('an unavailable guided schema leaves the form and accepted policy intact', async t => {
   const { start: startUI } = await import('./ui.js?guided-schema-feedback');
   const x = fixture(t, 'local', { startUI });
+  const readBundledSchema = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error('SYNTHETIC_RESPONSE_DETAIL'); };
   const state = x.observed.state;
   const policy = structuredClone(state.policy);
@@ -528,6 +588,15 @@ test('an unavailable guided schema leaves the form and accepted policy intact', 
   assert.deepEqual(state.policy, policy);
   assert.deepEqual(state.events, events);
   assert.equal(x.writes.length, writes);
+
+  // Retry the unchanged form with the fixture's bundled schema.
+  globalThis.fetch = readBundledSchema;
+  x.submit('#record-form');
+  await x.until(() => !x.node('#editor').open);
+  assert.deepEqual(state.policy.sources.sample, { type: 'json', path: './sample.json' });
+  assert.equal(state.collections.sources.rows.filter(row => row.name === 'sample').length, 1);
+  assert.equal(state.events.length, events.length + 1);
+  assert.equal(state.events[0].name, 'Record created');
 });
 
 test('a guided metadata draft recovers when the bundled schema becomes available again', async t => {
@@ -683,9 +752,14 @@ test('device locale choices and Automatic in workspace settings keep presentatio
   controls('en', 'dark');
   assert.deepEqual([root.lang, root.dir, root.dataset.theme], ['en', 'ltr', 'dark']);
   assert.deepEqual(JSON.parse(x.data.get(key)), { version: 1, language: 'en', theme: 'dark' });
+  const restored = () => createBrowserPresentation(x.window, x.window.navigator).preferences.snapshot();
+  const savedDevice = restored();
+  assert.deepEqual([savedDevice.language, savedDevice.theme], ['en', 'dark']);
   controls('', '');
   assert.deepEqual([root.lang, root.dir, root.dataset.theme], ['ar', 'rtl', 'system']);
   assert.deepEqual(JSON.parse(x.data.get(key)), { version: 1 });
+  const automatic = restored();
+  assert.deepEqual([automatic.language, automatic.theme], ['ar', 'system']);
 
   const saved = x.saved();
   assert.deepEqual(saved.settings, initialSettings);
@@ -728,6 +802,43 @@ test('fleet table selection toggles only the displayed device count and checkbox
   assert.deepEqual(x.writes, []);
 });
 
+for (const [plane, sibling, hash, defaultModel] of [
+  ['local', 'remote', '#/settings', localModel],
+  ['remote', 'local', '#/account/settings', remoteModel],
+]) {
+  test(`resetting the ${plane} preview preserves the other surface and device preferences`, async t => {
+    const ownKey = `cq.preview.v1.${plane}`;
+    const siblingKey = `cq.preview.v1.${sibling}`;
+    const preferenceKey = 'cq.presentation.v1';
+    const siblingData = JSON.stringify({ settings: { name: 'Other preview' } });
+    const deviceChoices = JSON.stringify({ version: 1, language: 'en', theme: 'dark' });
+    const x = fixture(t, plane, { hash, stored: {
+      [ownKey]: JSON.stringify({ settings: { ...defaultModel.settings, name: 'Changed preview name' } }),
+      [siblingKey]: siblingData,
+      [preferenceKey]: deviceChoices,
+    } });
+    const name = () => x.node('#settings-form [name="name"]').value;
+    assert.equal(name(), 'Changed preview name');
+
+    x.action('reset');
+    assert.match(x.node('#editor p').textContent, /only this surface.*Language and theme choices.*retained/);
+    x.action('close-dialog');
+    assert.equal(name(), 'Changed preview name');
+    assert.deepEqual(x.writes, []);
+
+    x.action('reset');
+    x.node('#confirmation [name="approved"]').checked = true;
+    x.submit('#confirmation');
+    await x.drain();
+    assert.equal(name(), defaultModel.settings.name);
+    assert.deepEqual(x.saved().policy, defaultModel.policy ?? {});
+    assert.equal(x.data.get(siblingKey), siblingData);
+    assert.equal(x.data.get(preferenceKey), deviceChoices);
+    assert.deepEqual(x.writes.map(([key]) => key), [ownKey]);
+    assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+  });
+}
+
 test('remote surface picker changes presentation route only', t => {
   const x = fixture(t, 'remote');
   x.change('#scope', 'Operator');
@@ -767,6 +878,7 @@ test('guided tables display source locators and optional workload metadata witho
       account: { type: 'aws-sm', account: 'account-label', region: 'example-region', resources: ['sample'], identity: 'ecs' },
     },
     workloads: {
+      labels: { mode: 'offline', environment: { LOCAL_LABEL: 'standalone' } },
       preview: { mode: 'offline', environment: { DISPLAY_MODE: 'preview' }, bindings: [{ name: 'FIELD_LABEL', source: 'file', field: 'display-field' }] },
       batch: { mode: 'online', bindings: [{ name: 'RESOURCE_LABEL', source: 'project', resource: 'sample' }, { name: 'DEFAULT_LABEL', source: 'file' }] },
     },
@@ -784,6 +896,7 @@ test('guided tables display source locators and optional workload metadata witho
     ['account', 'aws-sm', 'account-label'],
   ]);
   assert.deepEqual(state.collections.variables.rows.map(({ name, value, source }) => [name, value, source]), [
+    ['LOCAL_LABEL', 'standalone', ''],
     ['DISPLAY_MODE', 'preview', ''], ['FIELD_LABEL', 'display-field', 'file'],
     ['RESOURCE_LABEL', 'sample', 'project'], ['DEFAULT_LABEL', '', 'file'],
   ]);
@@ -810,6 +923,11 @@ test('the unconnected preview landing outlines the demo without a login form', t
   assert.equal(x.node('footer a').getAttribute('href'), '#/settings');
   assert.match(x.node('footer').textContent, /No backend connected/);
   assert.equal(content.querySelector('form'), null);
+  x.route('account/overview');
+  assert.equal(x.root.querySelector('.landing'), null);
+  x.route('landing');
+  assert.equal(x.node('.landing main').textContent, content.textContent);
+  assert.equal(x.node('.landing main').querySelector('form'), null);
   assert.deepEqual(x.writes, []);
 });
 
@@ -872,6 +990,63 @@ test('synthetic binding selection refuses an unknown source and accepts the decl
   assert.equal(saved.generation, 'none');
 });
 
+test('the variable-editor component displays override expiry and existing lock refusals', async t => {
+  // Exercise this collection editor in isolation. Neither shipped surface
+  // exposes the generic variables form as a navigation destination.
+  const x = fixture(t, 'remote', { configure(model) {
+    model.navigation.Account.push('variables');
+    model.collections.variables = structuredClone(localModel.collections.variables);
+    model.collections.environments = structuredClone(localModel.collections.environments);
+    model.collections.sources = structuredClone(localModel.collections.sources);
+  } });
+  const originals = structuredClone(x.model.collections.variables.rows);
+  const locked = originals.find(row => row.origin === 'Organization locked');
+  const environment = x.model.collections.environments.rows[0].name;
+  const now = Date.now();
+  const past = new Date(now - 86400000).toISOString();
+  const future = new Date(now + 86400000).toISOString();
+  const field = name => x.node(`#record-form [name="${name}"]`);
+  const submit = async () => { x.submit('#record-form'); await x.drain(); };
+  x.route('account/variables');
+
+  x.action('edit', `[data-id="${locked.id}"]`);
+  field('origin').value = 'User override';
+  field('expires').value = future;
+  await submit();
+  assert.match(x.node('#form-error').textContent, /This organization value is locked/);
+  x.action('delete', `[data-id="${locked.id}"]`);
+  assert.equal(x.node('#form-error').textContent, 'An organization-locked value cannot be deleted locally.');
+  assert.equal(x.root.querySelector('#confirmation'), null);
+  assert.equal(x.node('#editor').open, true);
+  assert.deepEqual(x.writes, []);
+  x.action('close-dialog');
+
+  x.action('create');
+  const fields = { name: 'PREVIEW_OVERRIDE', kind: 'Non-secret literal', value: 'fixture-label',
+    source: '', environment, origin: 'User override' };
+  for (const [name, value] of Object.entries(fields)) field(name).value = value;
+  for (const expiry of ['', past, 'invalid-date']) {
+    field('expires').value = expiry;
+    await submit();
+    assert.equal(x.node('#form-error').textContent, 'User overrides require a future finite expiry.');
+    assert.equal(x.node('#editor').open, true);
+    assert.equal(field('value').value, fields.value);
+    assert.deepEqual(x.writes, []);
+  }
+
+  field('expires').value = future;
+  await submit();
+  assert.equal(x.node('#editor').open, false);
+  const saved = x.saved();
+  assert.deepEqual(saved.collections.variables.rows.slice(0, -1), originals);
+  const { id, ...override } = saved.collections.variables.rows.at(-1);
+  assert.ok(id);
+  assert.deepEqual(override, { ...fields, expires: future });
+  assert.deepEqual(saved.events.map(event => [event.name, event.target]), [['Record created', id]]);
+  assert.equal(saved.generation, 'none');
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
+
 test('profile enrollment creates both synthetic associations and confirmation reports a guided failure', async t => {
   const x = fixture(t, 'remote'); x.route('account/profiles'); x.change('#persona', 'Global administrator');
   const beforeProfiles = remoteModel.collections.profiles.rows.length;
@@ -887,4 +1062,241 @@ test('profile enrollment creates both synthetic associations and confirmation re
   local.route('sources');
   local.action('edit', '[data-id="source-2"]'); local.action('delete', '[data-id="source-2"]'); local.submit('#confirmation'); await local.drain();
   assert.match(local.notice(), /Owned guided failure/);
+});
+
+test('an obsolete support draft cannot submit after the preview becomes read-only', async t => {
+  const x = fixture(t, 'remote', { hash: '#/account/support' });
+  const row = x.model.collections.support.rows[0];
+  const edit = () => {
+    x.action('edit', `[data-id="${row.id}"]`);
+    return x.node('#record-form');
+  };
+  const accepted = edit();
+  accepted.querySelector('[name="summary"]').value = 'Previously saved fixture note';
+  x.event(accepted, 'submit');
+  await x.drain();
+  const before = x.saved();
+  const writeCount = x.writes.length;
+  assert.equal(before.collections.support.rows[0].summary, 'Previously saved fixture note');
+
+  const earlierEdit = x.node(`[data-action="edit"][data-id="${row.id}"]`);
+  const draft = edit();
+  draft.querySelector('[name="summary"]').value = 'Obsolete fixture note';
+  x.change('#persona', 'Security auditor');
+  assert.equal(draft.isConnected, false);
+  assert.equal(x.root.querySelector('[data-action="edit"]'), null);
+  assert.match(x.root.textContent, /Read-only for this synthetic presentation/);
+  // A pending click still carries the button that was rendered for the old view.
+  assert.equal(earlierEdit.isConnected, false);
+  x.root.onclick({ target: earlierEdit });
+  assert.match(x.notice(), /Read-only synthetic capability/);
+  assert.equal(x.root.querySelector('#record-form'), null);
+  assert.equal(x.event(draft, 'submit').defaultPrevented, true);
+  await x.drain();
+  assert.equal(x.writes.length, writeCount);
+  assert.deepEqual(x.saved(), before);
+
+  x.action('inspect', `[data-id="${row.id}"]`);
+  assert.match(x.node('#editor').textContent, /Previously saved fixture note/);
+  assert.doesNotMatch(x.node('#editor').textContent, /Obsolete fixture note/);
+  x.action('close-dialog');
+  x.change('#persona', 'Account owner');
+  const current = edit();
+  current.querySelector('[name="summary"]').value = 'Current fixture note';
+  x.event(current, 'submit');
+  await x.drain();
+  assert.equal(x.saved().collections.support.rows[0].summary, 'Current fixture note');
+  assert.deepEqual(x.saved().events.map(event => [event.name, event.target]), [['Record updated', row.id], ['Record updated', row.id]]);
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
+
+test('the custody preview reports unavailable stronger modes without saving the draft', async t => {
+  const x = fixture(t, 'local');
+  const before = structuredClone(x.observed.state);
+  x.route('custody');
+  x.action('edit', '[data-id="custody-1"]');
+  const form = x.node('#record-form');
+  const mode = form.querySelector('[name="mode"]');
+  for (const unavailable of ['Independent managed KMS required', 'HSM required']) {
+    mode.value = unavailable;
+    x.submit('#record-form');
+    await x.drain();
+    assert.equal(x.node('#record-form'), form);
+    assert.equal(mode.value, unavailable);
+    assert.match(x.node('#form-error').textContent, /Required stronger custody is unavailable/);
+    assert.deepEqual(x.observed.state, before);
+    assert.deepEqual(x.writes, []);
+  }
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
+
+test('inspecting selected mock devices distinguishes offline rows without a refresh', t => {
+  const x = fixture(t);
+  const initial = structuredClone(x.observed.state);
+  x.route('fleet');
+  for (const id of ['device-1', 'device-2']) {
+    const checkbox = x.node('[data-select="' + id + '"]');
+    checkbox.checked = true;
+    x.event(checkbox, 'change');
+  }
+  x.action('fleet-inspect');
+  assert.equal(x.node('#fleet-result').textContent,
+    'Studio laptop: simulated result ready · Build machine: unavailable — no dispatch');
+  assert.deepEqual(x.saved().collections.fleet, initial.collections.fleet);
+  assert.deepEqual(x.saved().policy, initial.policy);
+  assert.equal(x.saved().generation, initial.generation);
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
+
+for (const [plane, route, column, samples, target] of [
+  ['local', 'telemetry', 1, ['1', '2'], 'client-signals'],
+  ['remote', 'operator/telemetry', 2, ['15', '32', '49'], 'service-signals'],
+]) {
+  test('the ' + plane + ' health display updates only while its mock timer is active and visible', async t => {
+    const x = fixture(t, plane);
+    x.route(route);
+    const cells = () => [...x.node('#table-content').querySelectorAll('tbody tr')]
+      .map(row => row.querySelectorAll('td')[column].textContent);
+    const before = cells();
+    x.action('simulation');
+    assert.equal(x.node('[data-action="simulation"]').textContent, 'Pause simulation');
+    x.document.hidden = true;
+    await x.advance(3000);
+    assert.deepEqual(cells(), before);
+    assert.deepEqual(x.writes, []);
+
+    x.document.hidden = false;
+    await x.advance(3000);
+    assert.deepEqual(cells(), samples);
+    const saved = x.saved();
+    assert.deepEqual(saved.events.map(({ name, target }) => [name, target]), [['Synthetic health sample', target]]);
+    x.action('simulation');
+    assert.equal(x.node('[data-action="simulation"]').textContent, 'Start simulation');
+    await x.advance(3000);
+    assert.deepEqual(cells(), samples);
+    assert.deepEqual(x.saved(), saved);
+    assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+  });
+}
+
+test('the mock meter renders denied and zero-unit choices alongside a counted sample', t => {
+  const x = fixture(t, 'remote');
+  x.route('account/usage');
+  const initial = structuredClone(remoteModel.collections.profiles.rows);
+  const samples = [
+    { profile: 'profile-studio', name: 'Studio development', type: 'age retrieval', status: 'committed', units: 1 },
+    { profile: 'profile-studio', name: 'Studio development', type: 'local reuse', status: 'committed', units: 0 },
+    { profile: 'profile-release', name: 'Release pipeline', type: 'age retrieval', status: 'denied', units: 0 },
+  ];
+  for (const { profile, name, type, status, units } of samples) {
+    const form = x.node('#meter-form');
+    form.querySelector('[name="profile"]').value = profile;
+    form.querySelector('[name="type"]').value = type;
+    form.querySelector('[name="result"]').value = 'committed';
+    x.submit('#meter-form');
+
+    const cells = [...x.node('#table-content tbody tr').querySelectorAll('td')];
+    assert.deepEqual(cells.slice(1, 5).map(cell => cell.textContent), [name, type, status, String(units)]);
+    assert.match(x.notice(), new RegExp('Synthetic ' + status + ': ' + units + ' age fetch unit'));
+    assert.deepEqual(x.saved().collections.profiles.rows, initial);
+  }
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
+
+test('an empty profiles preview renders the mock meter outcome as unknown and denied', t => {
+  const x = fixture(t, 'remote', {
+    configure(model) { model.collections.profiles.rows = []; },
+  });
+  x.route('account/profiles');
+  assert.match(x.node('#table-content').textContent, /No matching records/);
+  x.route('account/usage');
+  const form = x.node('#meter-form');
+  assert.equal(form.querySelector('[name="profile"]').options.length, 0);
+  form.querySelector('[name="type"]').value = 'local reuse';
+  form.querySelector('[name="result"]').value = 'committed';
+  x.submit('#meter-form');
+  const cells = [...x.node('#table-content tbody tr').querySelectorAll('td')];
+  assert.deepEqual(cells.slice(1, 5).map(cell => cell.textContent), ['unknown', 'local reuse', 'denied', '0']);
+  assert.match(x.notice(), /Synthetic denied: 0 age fetch unit/);
+  assert.deepEqual(x.saved().collections.profiles.rows, []);
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
+
+test('the unsupported provider preview returns to not configured when the choice is restored', t => {
+  const x = fixture(t);
+  x.route('identity');
+  const timers = x.timers.size;
+  for (const [choice, status] of [['Unsupported provider', 'unsupported'], ['Demo OIDC', 'not configured']]) {
+    const form = x.node('#identity-form');
+    assert.equal(form.querySelector('[name="issuer"]').value, '');
+    assert.equal(form.querySelector('[name="client"]').value, '');
+    form.querySelector('[name="provider"]').value = choice;
+    assert.equal(x.event(form, 'submit').defaultPrevented, true);
+    assert.equal(x.node('#identity-status').textContent, status);
+    assert.equal(x.node('#identity-form [name="provider"]').value, choice);
+    assert.equal(x.saved().identity, status);
+    assert.match(x.notice(), /No issuer or account was contacted/);
+    assert.equal(x.timers.size, timers);
+  }
+  assert.deepEqual(x.saved().events, []);
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
+
+test('the source editor refuses removal of the referenced row and lets the other confirmation cancel', t => {
+  const x = fixture(t, 'local', { configure(model) {
+    const rows = model.collections.sources.rows;
+    rows.push({ ...rows[0], id: 'unused-preview', name: 'unused-preview' });
+  } });
+  const initial = structuredClone(x.observed.state);
+  x.route('sources');
+  x.action('edit', '[data-id="source-1"]');
+  assert.equal(x.node('#dialog-title').textContent, 'demo');
+  const form = x.node('#record-form');
+  const removal = form.querySelector('[data-action="delete"]');
+  assert.equal(removal.textContent, 'Delete');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    x.event(removal, 'click', { bubbles: true });
+    assert.equal(x.node('#editor').open, true);
+    assert.equal(x.node('#record-form'), form);
+    assert.equal(x.node('#form-error').textContent, 'This source is referenced. Remove or rebind its variables first.');
+    assert.equal(x.root.querySelector('#confirmation'), null);
+  }
+  x.action('close-dialog');
+  x.action('edit', '[data-id="unused-preview"]');
+  x.action('delete', '[data-id="unused-preview"]');
+  assert.equal(x.node('#editor').open, true);
+  assert.ok(x.node('#confirmation'));
+  x.action('close-dialog');
+  assert.equal(x.node('#editor').open, false);
+  assert.deepEqual(x.observed.state, initial);
+  assert.deepEqual(x.writes, []);
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
+
+test('the remote overview activity control records a demo event on either overview', t => {
+  const x = fixture(t, 'remote');
+  for (const [index, route] of ['account/overview', 'operator/overview'].entries()) {
+    x.route(route);
+    const activity = x.node('[data-action="event"]').closest('article');
+    assert.match(activity.textContent, /Small signals\. Clear outcomes\./);
+    x.action('event');
+    assert.equal(x.node('.activity li strong').textContent, 'Demo event');
+    assert.equal(x.node('.activity li span').textContent, 'customer-1');
+    assert.deepEqual(x.saved().events.map(({ name, target }) => [name, target]),
+      Array.from({ length: index + 1 }, () => ['Demo event', 'customer-1']));
+  }
+  assert.deepEqual(x.sources.map(source => source.path), ['/__reload']);
+});
+
+test('local overview aliases retain saved activity without adding an overview control', t => {
+  const events = [{ id: 'owned-sample', name: 'Retained event', target: 'local-workspace' }];
+  const stored = { 'cq.preview.v1.local': JSON.stringify({ events }) };
+  const x = fixture(t, 'local', { stored });
+  for (const route of ['overview', 'variables', 'workbench']) {
+    x.route(route);
+    assert.equal(x.node('#main').textContent, 'Owned workbench delegate');
+    assert.equal(x.root.querySelector('[data-action="event"]'), null);
+    assert.deepEqual(x.observed.state.events, events);
+  }
+  assert.deepEqual(x.writes, []);
 });

@@ -76,7 +76,7 @@ export function installPresentation() {
   });
   controller.subscribe(value => update(value, true));
   window.addEventListener('languagechange', browser.refreshLanguages);
-  systemTheme?.addEventListener('change', () => update(controller.snapshot()));
+  browser.listenToColorScheme(systemTheme, () => update(controller.snapshot()));
   update(controller.snapshot());
   return controller;
 }

@@ -7,12 +7,12 @@ import { model } from './local/model.js';
 const copy = value => structuredClone(value);
 const row = (extra = {}) => ({ id: 'owned-1', name: 'OWNED_VALUE', value: 'synthetic-only', kind: 'Literal', provider: 'Local .env', resource: '', environment: 'development', group: 'Personal', profile: 'personal-local / age-local-v1', mode: 'local', custody: 'Local age', start: '2026-01-01T09:00', end: '2026-01-01T17:00', zone: 'UTC', origin: 'User override', inherited: '', override: true, required: true, resolution: 'none', revision: 'fixture-r1', ...extra });
 
-function fixture(t, rows = [row()], extra = {}, renderWorkbench = workbench) {
+function fixture(t, rows = [row()], extra = {}) {
   const env = browser(t, { hash: '#/workbench' }); const root = env.document.querySelector('#app');
   const state = { settings: copy(model.settings), collections: copy(model.collections), policy: copy(model.policy), context: 'development', workbench: { rows: copy(rows), selected: rows[0]?.id, context: 'development', group: 'All groups', log: [], generation: 3, savedAt: '', validated: false, fault: 'none', evaluation: '2026-01-01T10:00', ...extra } };
   const saves = []; const changes = []; const exports = [];
   const hooks = { save() { saves.push(copy(state)); }, changed(value) { changes.push(value); }, exportJSON(value, name) { exports.push({ value: copy(value), name }); } };
-  renderWorkbench(root, state, hooks);
+  workbench(root, state, hooks);
   const select = selector => { const node = root.querySelector(selector); assert.ok(node, `actual rendered ${selector}`); return node; };
   const action = (name, more = '') => name === 'row-save' ? env.event(select('#wb-row-form'), 'submit') : env.event(select(`[data-wb="${name}"]${more}`), 'click', { bubbles: true });
   const input = (name, value, type = 'input') => { const node = select(`[name="${name}"]`); node.type === 'checkbox' ? node.checked = value : node.value = value; env.event(node, type, { bubbles: true }); };
@@ -89,6 +89,61 @@ test('changing preview time and adapter scenario saves only those settings while
   assert.deepEqual(x.changes, draftChanges);
   assert.deepEqual(x.sources, []);
   assert.deepEqual(x.writes, []);
+});
+
+test('clearing the UTC preview distinguishes a blank time from a time outside the preview window', t => {
+  const x = fixture(t);
+  const { generation, rows } = copy(x.state.workbench);
+  const policy = copy(x.state.policy);
+  const preview = value => {
+    const input = x.select('#wb-evaluation');
+    assert.equal(input.type, 'datetime-local');
+    input.value = value;
+    x.event(input, 'change', { bubbles: true });
+    x.action('apply');
+    assert.equal(x.select('#wb-message').getAttribute('role'), 'status');
+    assert.equal(x.state.workbench.generation, generation);
+    assert.equal(x.select('#wb-evaluation').value, value);
+  };
+
+  preview('');
+  assert.equal(x.message(), 'Select a valid preview time in UTC.');
+  preview('2026-01-01T08:59');
+  assert.equal(x.message(), 'Outside availability window at preview time: OWNED_VALUE');
+  assert.deepEqual(x.state.workbench.rows, rows);
+  assert.deepEqual(x.state.policy, policy);
+  assert.deepEqual(x.sources, []);
+  assert.deepEqual(x.writes, []);
+});
+
+test('the disabled inspector form cannot persist a locked row', t => {
+  const x = fixture(t, [row({ origin: 'Organization locked', inherited: 'retained label' }), row({ id: 'editable', name: 'EDITABLE_VALUE' })]);
+  const saved = copy(x.state.workbench.rows);
+  const submit = () => x.select('.wb-inspector-actions button');
+  assert.equal(submit().disabled, true);
+  assert.equal(x.select('[data-wb="delete"]').disabled, true);
+  assert.equal(x.select('.wb-valid').textContent, 'Row checks pass · full native checks remain separate');
+  const initialMessage = x.message();
+  x.action('row-save');
+  assert.equal(x.select('.wb-inspector h2').textContent, 'OWNED_VALUE');
+  assert.equal(x.message(), initialMessage);
+  assert.deepEqual(x.saves, []);
+
+  x.action('select', '[data-id="editable"]');
+  assert.equal(submit().disabled, false);
+  x.input('name', 'invalid label');
+  x.action('row-save');
+  assert.match(x.message(), /invalid variable name/);
+  assert.deepEqual(x.state.workbench.rows, saved);
+  assert.deepEqual(x.saves, []);
+
+  x.input('name', 'RENAMED_PREVIEW');
+  x.action('row-save');
+  assert.equal(x.select('.wb-inspector h2').textContent, 'RENAMED_PREVIEW');
+  assert.deepEqual(x.state.workbench.rows, [saved[0], { ...saved[1], name: 'RENAMED_PREVIEW' }]);
+  assert.equal(x.saves.length, 1);
+  assert.deepEqual(x.saves[0].policy, model.policy);
+  assert.deepEqual(x.sources, []);
 });
 
 test('the skip link focuses the variable table and a group filter preserves declarations', t => {
@@ -197,19 +252,31 @@ test('Availability shows a DST gap and preserves the lock on a valid inherited w
   assert.deepEqual(x.saves, []);
 });
 
-test('Availability can switch between UTC and Tokyo without Intl time-zone enumeration', async t => {
+test('Availability lazily discovers and reuses the supported browser time zones', t => {
+  const enumerate = t.mock.method(Intl, 'supportedValuesOf');
+  const x = fixture(t);
+  assert.equal(enumerate.mock.callCount(), 0);
+  x.action('tab', '[data-tab="window"]');
+  const zone = () => x.select('select[name="zone"]');
+  assert.equal(zone().options[0].value, 'UTC');
+  assert.ok(zone().options.some(option => option.value === 'Asia/Tokyo'));
+  assert.equal(enumerate.mock.callCount(), 1);
+  x.input('zone', 'Asia/Tokyo', 'change');
+  assert.equal(zone().value, 'Asia/Tokyo');
+  assert.equal(enumerate.mock.callCount(), 1);
+});
+
+test('Availability can switch between UTC and Tokyo without Intl time-zone enumeration', t => {
+  const x = fixture(t);
   const enumeration = Object.getOwnPropertyDescriptor(Intl, 'supportedValuesOf');
-  let legacyWorkbench;
   try {
     delete Intl.supportedValuesOf;
-    ({ workbench: legacyWorkbench } = await import('./local/workbench.js?without-time-zone-enumeration'));
+    x.action('tab', '[data-tab="window"]');
   } finally {
     if (enumeration) Object.defineProperty(Intl, 'supportedValuesOf', enumeration);
   }
 
-  const x = fixture(t, [row()], {}, legacyWorkbench);
   const savedRows = copy(x.state.workbench.rows);
-  x.action('tab', '[data-tab="window"]');
   const zone = () => x.select('select[name="zone"]');
   assert.deepEqual(zone().options.map(option => option.value), [
     'UTC', 'Australia/Melbourne', 'America/Los_Angeles', 'Europe/London', 'Asia/Tokyo',
@@ -219,9 +286,41 @@ test('Availability can switch between UTC and Tokyo without Intl time-zone enume
 
   x.input('zone', 'Asia/Tokyo', 'change');
   assert.equal(zone().value, 'Asia/Tokyo');
+  assert.equal(zone().options.length, 5);
   assert.equal(x.select('.wb-window-utc').textContent, 'UTC: 2026-01-01T00:00 → 2026-01-01T08:00');
   assert.deepEqual(x.state.workbench.rows, savedRows);
   assert.deepEqual(x.saves, []);
+});
+
+test('late input bubbling from replaced inspector controls leaves the current row and focus intact', t => {
+  const x = fixture(t, [row(), row({ id: 'second', name: 'SECOND_LABEL' })]);
+  const rows = copy(x.state.workbench.rows);
+  x.action('tab', '[data-tab="window"]');
+  const oldZone = x.select('select[name="zone"]');
+  x.action('tab', '[data-tab="value"]');
+  const oldName = x.select('input[name="name"]');
+  x.action('select', '[data-id="second"]');
+  const name = x.select('input[name="name"]');
+  name.focus();
+  assert.equal(oldName.isConnected, false);
+  assert.equal(oldZone.isConnected, false);
+
+  const changes = [...x.changes];
+  oldName.value = 'LATE_LABEL';
+  x.event(oldName, 'input', { bubbles: true });
+  oldZone.value = 'Asia/Tokyo';
+  x.event(oldZone, 'change', { bubbles: true });
+  assert.deepEqual(x.changes, changes);
+  assert.ok(x.select('input[name="name"]') === name);
+  assert.ok(x.document.activeElement === name);
+  assert.equal(name.value, 'SECOND_LABEL');
+  assert.deepEqual(x.state.workbench.rows, rows);
+  assert.deepEqual(x.saves, []);
+
+  x.input('name', 'CURRENT_DRAFT');
+  assert.deepEqual(x.changes, [...changes, true]);
+  assert.equal(name.value, 'CURRENT_DRAFT');
+  assert.deepEqual(x.state.workbench.rows, rows);
 });
 
 test('starting with an empty variables collection selects the only demonstration row', t => {

@@ -13,6 +13,10 @@ export function validatePresentation(value) {
 
 export function readPresentation(raw) {
   if (raw === null || raw === undefined) return empty();
+  return decodeStoredPreferences(raw);
+}
+
+function decodeStoredPreferences(raw) {
   if (typeof raw !== 'string' || raw.length > 256) throw new Error('Unsupported presentation storage.');
   return validatePresentation(JSON.parse(raw));
 }
@@ -93,6 +97,9 @@ export function createBrowserPresentation(surface, device) {
     preferences,
     refreshLanguages: () => preferences.setBrowserLanguages(readLanguages()),
     colorSchemeQuery: () => surface.matchMedia?.('(prefers-color-scheme: dark)'),
+    listenToColorScheme(query, listener) {
+      if (typeof query?.addEventListener === 'function') query.addEventListener('change', listener);
+    },
   };
 }
 

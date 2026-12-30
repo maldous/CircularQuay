@@ -1,7 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { escapeHTML } from './ui.js';
 import { browser } from './coverage-dom-fixture.test.mjs';
+import { readOwnPointer, resolveOwnPointerParent } from './local/configuration.js';
+
+test('configuration pointers read only their own JSON fields and decode escaped names', () => {
+  const document = { '': 'empty key', display: { 'name/~': [17], unset: null } };
+  assert.equal(readOwnPointer(document, ''), document);
+  assert.equal(readOwnPointer(document, '/'), 'empty key');
+  assert.equal(readOwnPointer(document, '/display/name~1~0/0'), 17);
+  assert.equal(readOwnPointer(document, '/display/unset'), null);
+  assert.equal(readOwnPointer(document, '/display/unknown'), undefined);
+  assert.equal(readOwnPointer(document, '/missing/child'), undefined);
+  assert.equal(readOwnPointer(document, '/display/toString'), undefined);
+});
+
+test('a configuration edit requires an own object parent and retains its decoded key', () => {
+  const document = { 'display/name': { '~units': [17], unset: null, label: 'caption' } };
+  const display = document['display/name'];
+  assert.deepEqual(resolveOwnPointerParent(document, '/display~1name/new'), {
+    parts: ['display/name'],
+    key: 'new',
+    target: display,
+  });
+  assert.deepEqual(resolveOwnPointerParent(document, '/display~1name/~0units/0'), {
+    parts: ['display/name', '~units'],
+    key: '0',
+    target: display['~units'],
+  });
+  assert.deepEqual(resolveOwnPointerParent(document, '/'), {
+    parts: [],
+    key: '',
+    target: document,
+  });
+  for (const pointer of ['', '/missing/child', '/display~1name/unset/child', '/display~1name/label/child', '/__proto__/child']) {
+    assert.throws(() => resolveOwnPointerParent(document, pointer), /no longer an own object path/);
+  }
+});
+
 let sequence = 0;
 async function editor(t, policy, schema, { savedDraft } = {}) {
   const x = browser(t, { hash: '#/configuration' }); const changed = [], exports = []; let saves = 0;
@@ -157,6 +194,69 @@ test('declared choices allow repairing dangling source, workload and authority r
   assert.equal(x.state.policy.grants[0].authority, 'workforce');
 });
 
+test('missing reference collections retain unresolved labels without inventing choices', async t => {
+  const x = browser(t, { hash: '#/configuration' });
+  const root = x.document.querySelector('#app');
+  const schema = JSON.parse(await readFile(new URL('./local/policy-schema.json', import.meta.url)));
+  const requests = [];
+  globalThis.fetch = async path => {
+    requests.push(path);
+    assert.equal(path, '/local/policy-schema.json');
+    return { ok: true, json: async () => schema };
+  };
+  const effects = [];
+  const hooks = {
+    changed: () => effects.push('edit'),
+    save: () => effects.push('save'),
+    exportJSON: () => effects.push('export'),
+  };
+  const { configuration } = await import(`./local/configuration.js?absent-reference-choices=${++sequence}`);
+  const cases = [
+    {
+      section: 'workloads',
+      omitted: { workloads: { preview: { bindings: [{ name: 'DISPLAY_LABEL', source: 'unlisted-source' }] } } },
+      targets: { sources: { 'available-source': {} } },
+      references: [['/workloads/preview/bindings/0/source', 'unlisted-source', 'available-source']],
+    },
+    {
+      section: 'grants',
+      omitted: { grants: [{ workload: 'unlisted-workload', authority: 'unlisted-authority' }], mcp: {} },
+      targets: { workloads: { 'available-workload': {} }, mcp: { authorities: { 'available-authority': {} } } },
+      references: [
+        ['/grants/0/workload', 'unlisted-workload', 'available-workload'],
+        ['/grants/0/authority', 'unlisted-authority', 'available-authority'],
+      ],
+    },
+  ];
+  for (const { section, omitted, targets, references } of cases) {
+    for (const available of [true, false]) {
+      const policy = available ? { ...omitted, ...targets } : omitted;
+      const state = { policy: structuredClone(policy) };
+      await configuration(root, state, hooks);
+      const tab = root.querySelector(`[data-cfg="section"][data-section="${section}"]`);
+      await root.onclick({ target: tab, preventDefault() {} });
+      if (section === 'workloads') {
+        const name = root.querySelector('input[data-pointer="/workloads/preview/bindings/0/name"]');
+        assert.equal(name.value, 'DISPLAY_LABEL');
+        assert.equal(name.type, 'text');
+      }
+      for (const [pointer, label, choice] of references) {
+        const control = root.querySelector(`select[data-pointer="${pointer}"]`);
+        assert.equal(control.getAttribute('aria-label'), pointer);
+        assert.equal(control.value, label);
+        const expected = [[label, `Unsupported/unknown: ${label}`]];
+        if (available) expected.push([choice, choice]);
+        assert.deepEqual(control.options.map(option => [option.value, option.textContent]), expected);
+      }
+      assert.deepEqual(root.querySelectorAll('.cfg-diff pre').map(node => JSON.parse(node.textContent)), [policy, policy]);
+      assert.deepEqual(state, { policy });
+    }
+  }
+  assert.deepEqual(requests, ['/local/policy-schema.json']);
+  assert.deepEqual(effects, []);
+  assert.deepEqual(x.writes, []);
+});
+
 test('schema and bundled-example failures stay local, fixed and nonactivating', async t => {
   const x = browser(t, { hash: '#/configuration' }); globalThis.fetch = async () => ({ ok: false }); const module = await import(`./local/configuration.js?unavailable=${++sequence}`);
   await module.configuration(x.document.querySelector('#app'), { policy: {} }, {}); assert.match(x.document.querySelector('#app').textContent, /Schema unavailable/);
@@ -216,7 +316,7 @@ test('a delayed bundled example cannot replace a newer edit or a saved draft', a
   assert.equal(x.saves(), saves);
 });
 
-test('an unavailable superseded example cannot replace the active editor notice', async t => {
+test('the editor ignores an unavailable superseded example and recovers from a current failure', async t => {
   const x = await editor(t);
   const pending = [];
   globalThis.fetch = path => new Promise((resolve, reject) => {
@@ -233,12 +333,28 @@ test('an unavailable superseded example cannot replace the active editor notice'
   assert.match(x.root.querySelector('.cfg-message').textContent, /Imported locally/);
   assert.equal(x.saves(), 1);
 
+  const failing = x.action('load-linux');
+  pending[2].reject(new Error('OWNED_CURRENT_FAILURE'));
+  await failing;
+  const notice = x.root.querySelector('.cfg-message');
+  assert.match(notice.textContent, /local configuration action could not complete/);
+  assert.doesNotMatch(notice.textContent, /OWNED_CURRENT_FAILURE/);
+  assert.equal(x.proposal().owned, 'winner');
+  assert.equal(x.saves(), 1);
+
+  const retry = x.action('load-linux');
+  pending[3].resolve({ ok: true, text: async () => '{"version":1,"owned":"recovered"}' });
+  await retry;
+  assert.equal(x.proposal().owned, 'recovered');
+  assert.match(x.root.querySelector('.cfg-message').textContent, /Imported locally/);
+  assert.equal(x.saves(), 2);
+
   const leaving = x.action('load-linux');
   x.location.hash = '#/workbench/configuration';
-  pending[2].resolve({ ok: true, text: async () => '{"version":1,"owned":"after leaving"}' });
+  pending[4].resolve({ ok: true, text: async () => '{"version":1,"owned":"after leaving"}' });
   await leaving;
-  assert.equal(x.state.nativeEditor.document.owned, 'winner');
-  assert.equal(x.saves(), 1);
+  assert.equal(x.state.nativeEditor.document.owned, 'recovered');
+  assert.equal(x.saves(), 2);
 });
 
 test('a pending example cannot dismiss a field dialog or remount an old editor', async t => {
@@ -363,6 +479,16 @@ test('a late schema success renders only the current view on the same editor rou
   assert.equal(root.querySelector('input[data-pointer="/sources/selected/description"]').value, 'Current draft');
   assert.equal(root.querySelector('[data-pointer="/sources/previous/description"]'), null);
   assert.equal(root.querySelector('.cfg-header p').textContent.includes('Saved / unchanged'), true);
+
+  const reopened = { ...current, nativeEditor: { original: current.policy,
+    document: { sources: { retained: { description: 'Retained presentation' } } } } };
+  const before = structuredClone(reopened);
+  await configuration(root, reopened, hooks);
+  assert.equal(root.querySelector('input[data-pointer="/sources/retained/description"]').value, 'Retained presentation');
+  assert.equal(root.querySelector('[data-pointer="/sources/selected/description"]'), null);
+  assert.deepEqual(JSON.parse(root.querySelectorAll('.cfg-diff pre')[0].textContent), current.policy);
+  assert.deepEqual(requests, ['/local/policy-schema.json']);
+  assert.deepEqual(reopened, before);
 });
 
 test('a failed current example request leaves the editor available with only local generic feedback', async t => {
@@ -383,6 +509,23 @@ test('a failed current example request leaves the editor available with only loc
   assert.deepEqual(x.state.policy, policy);
   assert.deepEqual(x.changed, []);
   assert.equal(x.saves(), 0);
+
+  // Even a successful download can contain the wrong document shape.
+  const example = { sources: { selected: { description: 'Example layout' } } };
+  const responses = ['[]', JSON.stringify(example)];
+  globalThis.fetch = async path => {
+    requests.push(path);
+    return { ok: true, text: async () => responses.shift() };
+  };
+  await x.action('load-linux');
+  assert.match(x.root.querySelector('.cfg-message').textContent, /local configuration action could not complete/);
+  assert.deepEqual(x.proposal(), policy);
+  assert.equal(x.saves(), 0);
+  await x.action('load-linux');
+  assert.deepEqual(x.proposal(), example);
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 1);
+  assert.deepEqual(requests, Array(3).fill('/local/linux-example.json'));
 });
 
 test('search keeps matching controls, restores the caret, and never materializes document fields', async t => {
@@ -405,6 +548,98 @@ test('search keeps matching controls, restores the caret, and never materializes
   assert.equal(x.root.querySelector('input[data-pointer="/sources/selected/caption"]').value, 'Another value');
   assert.deepEqual(x.proposal(), policy);
   assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+});
+
+test('filtered display distinguishes explicit null from escaped text and an empty string', async t => {
+  const caption = 'Ink & <paper> "sample"';
+  const policy = { sources: { preview: { optionalCaption: null, chosenCaption: caption, emptyCaption: '' } } };
+  const schema = { properties: { sources: { properties: { preview: { properties: {
+    optionalCaption: { type: 'string' }, chosenCaption: { type: 'string' }, emptyCaption: { type: 'string' },
+  } } } } } };
+  const x = await editor(t, policy, schema);
+  const path = '/sources/preview';
+  const input = name => x.root.querySelector(`input[data-pointer="${path}/${name}"]`);
+  const replaceNull = () => x.root.querySelectorAll(`button[data-cfg="replace-null"][data-pointer="${path}/optionalCaption"]`);
+  const search = value => {
+    const control = x.root.querySelector('#cfg-search');
+    control.value = value;
+    control.oninput({ target: control });
+  };
+
+  assert.equal(escapeHTML(null), '');
+  assert.equal(escapeHTML(undefined), '');
+  assert.equal(escapeHTML(caption), 'Ink &amp; &lt;paper&gt; &quot;sample&quot;');
+  assert.equal(input('chosenCaption').value, caption);
+  assert.equal(input('emptyCaption').value, '');
+
+  search('OPTIONALCAPTION');
+  assert.equal(input('chosenCaption'), null);
+  assert.equal(input('emptyCaption'), null);
+  assert.equal(replaceNull().length, 1);
+  assert.equal(replaceNull()[0].textContent, 'Replace null');
+  assert.match(replaceNull()[0].closest('.cfg-field').textContent, /Explicit null preserved/);
+
+  search('chosenCaption');
+  assert.equal(replaceNull().length, 0);
+  assert.equal(input('chosenCaption').value, caption);
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+});
+
+test('a local draft imported while searching exposes matching field paths without changing saved policy', async t => {
+  const policy = { sources: {} };
+  const imported = { sources: { primary: { caption: 'Amber palette', density: 'Compact' }, secondary: { caption: 'Muted palette' } } };
+  const x = await editor(t, policy, { properties: { sources: { type: 'object' } } });
+  const search = term => {
+    const input = x.root.querySelector('#cfg-search');
+    input.value = term;
+    input.oninput({ target: input });
+  };
+
+  search('amber');
+  await x.action('import');
+  const form = x.root.querySelector('#cfg-dialog-form');
+  form.querySelector('textarea').value = JSON.stringify(imported);
+  await form.onsubmit({ target: form, preventDefault() {} });
+  assert.equal(x.root.querySelector('#cfg-search').value, 'amber');
+  assert.ok(x.root.querySelector('details[data-path="/sources/primary"]'));
+  assert.equal(x.root.querySelector('details[data-path="/sources/secondary"]'), null);
+  assert.equal(x.root.querySelectorAll('input[data-pointer]').length, 0);
+
+  search('caption');
+  assert.deepEqual([...x.root.querySelectorAll('input[data-pointer]')].map(input => input.value), ['Amber palette', 'Muted palette']);
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/primary/density"]'), null);
+
+  assert.deepEqual(x.proposal(), imported);
+  assert.deepEqual(x.state.policy, policy);
+  assert.deepEqual(x.changed, [false]);
+  assert.equal(x.saves(), 1);
+});
+
+test('one display card adds mixed optional defaults and replaces an undeclared null explicitly', async t => {
+  const policy = { sources: { card: { caption: 'Keep this caption', legacy: null } } };
+  const schema = { properties: { sources: { type: 'object', additionalProperties: { type: 'object', properties: {
+    caption: { type: 'string' }, widths: { type: 'array', items: { type: 'number' } },
+    showLegend: { type: 'boolean' }, columns: { type: 'integer', minimum: 2 },
+    layout: { properties: { spacing: { type: 'string' } } },
+  } } } } };
+  const x = await editor(t, policy, schema);
+  const parent = '/sources/card';
+  assert.deepEqual(x.proposal(), policy);
+  for (const field of ['layout', 'widths', 'showLegend', 'columns']) {
+    x.input(`select[data-add-select="${parent}"]`, field);
+  }
+  assert.equal(x.root.querySelector(`select[data-pointer="${parent}/showLegend"]`).value, 'false');
+  assert.equal(x.root.querySelector(`input[data-pointer="${parent}/columns"]`).value, '2');
+  assert.equal(x.proposal().sources.card.legacy, null);
+  await x.action('replace-null', { pointer: `${parent}/legacy` });
+  assert.deepEqual(x.proposal(), { sources: { card: {
+    caption: 'Keep this caption', legacy: '', layout: {}, widths: [], showLegend: false, columns: 2,
+  } } });
+  assert.deepEqual(x.state.policy, policy);
   assert.equal(x.saves(), 0);
 });
 
@@ -542,7 +777,7 @@ test('unconstrained list items and map entries use editable neutral values witho
   assert.equal(x.saves(), 0);
 });
 
-test('repeated file selections in one dialog preserve typed JSON after the newest read fails', async t => {
+test('repeated file selections preserve typed JSON on failure and clear the alert when a retry succeeds', async t => {
   const policy = { sources: { draft: { caption: 'Unchanged' } } };
   const x = await editor(t, policy, { properties: { sources: { type: 'object' } } });
   await x.action('import');
@@ -562,8 +797,97 @@ test('repeated file selections in one dialog preserve typed JSON after the newes
   await older;
   assert.equal(text.value, pendingDraft);
   assert.equal(text.isConnected, true);
+  assert.match(error.textContent, /local file could not be read/);
+
+  let rejectOlder;
+  const staleFailure = select(() => new Promise((_, reject) => { rejectOlder = reject; }));
+  const replacement = '{"caption":"Replacement selection"}';
+  await select(async () => replacement);
+  assert.equal(text.value, replacement);
+  assert.equal(error.textContent, '');
+  rejectOlder(new Error('stale read detail'));
+  await staleFailure;
+  assert.equal(text.value, replacement);
+  assert.equal(error.textContent, '');
   assert.deepEqual(x.proposal(), policy);
   assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('typing in the import dialog supersedes a pending local file read', async t => {
+  const policy = { sources: { caption: 'Saved caption' } };
+  const x = await editor(t, policy, { properties: { sources: { type: 'object' } } });
+  await x.action('import');
+  const picker = x.root.querySelector('#cfg-import-file');
+  const textarea = x.root.querySelector('#cfg-import-text');
+  let finish;
+  const reading = picker.onchange({ target: { files: [{ size: 64, text: () => new Promise(resolve => { finish = resolve; }) }] } });
+  const typed = '{"caption":"Typed after selection"}';
+  textarea.value = typed;
+  x.event(textarea, 'input');
+  finish('{"caption":"Earlier file selection"}');
+  await reading;
+
+  assert.equal(textarea.value, typed);
+  assert.equal(x.root.querySelector('#cfg-dialog-error').textContent, '');
+  assert.deepEqual(x.proposal(), policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('a later import submission keeps its validation alert when an earlier read settles', async t => {
+  const policy = { sources: { caption: 'Saved caption' } };
+  const x = await editor(t, policy, { properties: { sources: { type: 'object' } } });
+  await x.action('import');
+  const dialog = x.root.querySelector('#cfg-dialog');
+  const form = dialog.querySelector('form');
+  const picker = dialog.querySelector('#cfg-import-file');
+  const textarea = dialog.querySelector('#cfg-import-text');
+  const error = dialog.querySelector('#cfg-dialog-error');
+  const typed = '{"caption":';
+  textarea.value = typed;
+  x.event(textarea, 'input');
+  let finish;
+  const reading = picker.onchange({ target: { files: [{ size: 64, text: () => new Promise(resolve => { finish = resolve; }) }] } });
+  await form.onsubmit({ target: form, preventDefault() {} });
+  const validation = error.textContent;
+  assert.match(validation, /Invalid JSON/);
+
+  finish('{"caption":"Earlier file selection"}');
+  await reading;
+  assert.equal(dialog.open, true);
+  assert.equal(textarea.value, typed);
+  assert.equal(error.textContent, validation);
+  assert.deepEqual(x.proposal(), policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('a dismissed import dialog ignores pending success and failure while its controls stay connected', async t => {
+  const policy = { sources: { caption: 'Saved caption' } };
+  const x = await editor(t, policy, { properties: { sources: { type: 'object' } } });
+  const settled = [];
+  for (const failure of [false, true]) {
+    await x.action('import');
+    const dialog = x.root.querySelector('#cfg-dialog');
+    const picker = dialog.querySelector('#cfg-import-file');
+    const textarea = dialog.querySelector('#cfg-import-text');
+    const error = dialog.querySelector('#cfg-dialog-error');
+    const typed = '{"caption":"Keep the dismissed draft"}';
+    textarea.value = typed;
+    x.event(textarea, 'input');
+    let resolve, reject;
+    const reading = picker.onchange({ target: { files: [{ size: 64, text: () => new Promise((yes, no) => { resolve = yes; reject = no; }) }] } });
+    await x.action('close');
+    assert.equal(dialog.open, false);
+    assert.equal(textarea.isConnected, true);
+    assert.equal(error.isConnected, true);
+
+    if (failure) reject(new Error('Synthetic closed read detail'));
+    else resolve('{"caption":"Earlier file selection"}');
+    await reading;
+    settled.push({ value: textarea.value, error: error.textContent });
+  }
+  assert.deepEqual(settled, Array.from({ length: 2 }, () => ({ value: '{"caption":"Keep the dismissed draft"}', error: '' })));
+  assert.deepEqual(x.proposal(), policy);
   assert.equal(x.saves(), 0);
 });
 
@@ -703,6 +1027,39 @@ test('the editor shows explicit null and numeric bounds while a local display to
   x.input(toggle, 'false');
   assert.equal(x.root.querySelector(toggle).value, 'false');
   assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('mixed leaf controls distinguish numeric and mismatched inputs while preserving optional nulls', async t => {
+  const policy = { sources: { columns: 4, gap: 2.5, rows: 'wide', caption: null, note: null, legend: false, density: 'compact' } };
+  const schema = { properties: { sources: { type: 'object', properties: {
+    columns: { type: 'integer' }, gap: { type: 'integer' }, rows: { type: 'integer', minimum: 2 },
+    caption: { type: 'string' }, note: {}, legend: { type: 'boolean' }, density: { enum: ['compact', 'spacious'] },
+  } } } };
+  const x = await editor(t, policy, schema);
+  const control = name => x.root.querySelector(`input[data-pointer="/sources/${name}"]`);
+  const repair = name => x.root.querySelectorAll(`button[data-cfg="replace-null"][data-pointer="/sources/${name}"]`);
+
+  assert.equal(control('columns').getAttribute('inputmode'), 'decimal');
+  assert.equal(control('columns').value, '4');
+  assert.deepEqual(repair('columns'), []);
+  assert.equal(control('gap').value, '2.5');
+  assert.match(control('gap').closest('.cfg-field').textContent, /expected integer/);
+  assert.deepEqual(repair('gap'), []);
+  assert.equal(repair('rows').length, 1);
+  assert.equal(repair('rows')[0].textContent, 'Use schema type');
+  assert.equal(repair('caption').length, 1);
+  assert.equal(repair('caption')[0].textContent, 'Replace null');
+  assert.equal(x.root.querySelector('select[data-change-type="/sources/note"]').value, 'null');
+  assert.equal(x.root.querySelector('select[data-pointer="/sources/legend"]').value, 'false');
+  assert.equal(x.root.querySelector('select[data-pointer="/sources/density"]').value, 'compact');
+  assert.deepEqual(x.proposal(), policy);
+
+  await x.action('replace-null', { pointer: '/sources/rows' });
+  assert.equal(control('rows').value, '2');
+  assert.deepEqual(repair('rows'), []);
+  assert.deepEqual(x.proposal(), { sources: { ...policy.sources, rows: 2 } });
   assert.deepEqual(x.state.policy, policy);
   assert.equal(x.saves(), 0);
 });
@@ -1036,4 +1393,241 @@ test('a schema loaded after leaving the editor is used when the retained draft i
   assert.deepEqual(requests, ['/local/policy-schema.json']);
   assert.deepEqual(state, before);
   assert.deepEqual(x.writes, []);
+});
+
+test('owned offline editor contrasts typed defaults with neutral list and map entries in one proposal', async t => {
+  const policy = { sources: { widths: [], notes: [], labels: {}, switches: {} } };
+  const schema = { properties: { sources: { properties: {
+    widths: { type: 'array', items: { type: 'integer', minimum: 7 } },
+    notes: { type: 'array' },
+    labels: { type: 'object' },
+    switches: { type: 'object', additionalProperties: { type: 'boolean' } },
+  } } } };
+  const x = await editor(t, policy, schema);
+  for (const name of ['widths', 'notes']) {
+    await x.action('append', { pointer: `/sources/${name}` });
+  }
+  for (const name of ['labels', 'switches']) {
+    await x.action('map-add', { pointer: `/sources/${name}` });
+    const form = x.root.querySelector('#cfg-dialog form');
+    form.querySelector('[name="key"]').value = 'preview';
+    await form.onsubmit({ target: form, preventDefault() {} });
+  }
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/widths/0"]').value, '7');
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/notes/0"]').value, '');
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/labels/preview"]').value, '');
+  assert.equal(x.root.querySelector('select[data-pointer="/sources/switches/preview"]').value, 'false');
+  assert.deepEqual(x.proposal(), { sources: { widths: [7], notes: [''], labels: { preview: '' }, switches: { preview: false } } });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('owned offline editor exports the full schema inventory while its display is filtered', async t => {
+  const policy = { sources: { caption: 'Visible label', width: 6 } };
+  const schema = { properties: { sources: { properties: {
+    caption: { type: 'string' }, width: { type: 'integer' },
+  } } } };
+  const x = await editor(t, policy, schema);
+  const search = x.root.querySelector('#cfg-search');
+  search.value = 'caption';
+  search.oninput({ target: search });
+  assert.ok(x.root.querySelector('input[data-pointer="/sources/caption"]'));
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/width"]'), null);
+  await x.action('coverage');
+  const [{ value, filename }] = x.exports;
+  assert.equal(filename, 'cq-schema-control-coverage.json');
+  assert.equal(value.runtimeQualification, false);
+  assert.deepEqual(value.paths.map(({ path }) => path), ['/', '/sources', '/sources/caption', '/sources/width']);
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.deepEqual(x.changed, []);
+  assert.equal(x.saves(), 0);
+});
+
+test('a saved invalid display draft can be reopened and repaired without changing the accepted policy early', async t => {
+  const x = browser(t, { hash: '#/configuration' });
+  const root = x.document.querySelector('#app');
+  const policy = { sources: { width: 6, label: 'Saved layout' } };
+  const state = { policy: structuredClone(policy) };
+  const schema = { properties: { sources: { properties: {
+    width: { type: 'integer', minimum: 2, maximum: 8 }, label: { type: 'string' },
+  } } } };
+  const writes = [];
+  const hooks = { changed() {}, save() { writes.push(structuredClone(state)); } };
+  globalThis.fetch = async path => {
+    assert.equal(path, '/local/policy-schema.json');
+    return { ok: true, json: async () => schema };
+  };
+  const { configuration } = await import(`./local/configuration.js?retained-display-repair=${++sequence}`);
+  const width = () => root.querySelector('input[data-pointer="/sources/width"]');
+  const enterWidth = value => {
+    const input = width();
+    input.value = value;
+    input.onchange({ target: input });
+  };
+  const save = () => root.onclick({ target: root.querySelector('[data-cfg="save"]'), preventDefault() {} });
+  const status = () => root.querySelector('.cfg-message').textContent;
+  await configuration(root, state, hooks);
+
+  enterWidth('9e');
+  await save();
+  assert.match(status(), /Correct or discard invalid numeric inputs/);
+  assert.deepEqual(writes, []);
+  enterWidth('9');
+  await save();
+  assert.match(status(), /Saved locally as an INVALID draft/);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].policy, policy);
+  assert.deepEqual(writes[0].nativeEditor.document, { sources: { width: 9, label: 'Saved layout' } });
+
+  await configuration(root, state, hooks);
+  assert.equal(width().value, '9');
+  assert.match(root.querySelector('.cfg-errors').textContent, /maximum 8/);
+  assert.deepEqual(state.policy, policy);
+  enterWidth('7');
+  await save();
+  assert.match(status(), /Saved locally\. No native validation or activation occurred/);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(state.policy, { sources: { width: 7, label: 'Saved layout' } });
+});
+
+test('a remount requested during local export retains the newly opening configuration view', async t => {
+  const x = browser(t, { hash: '#/configuration' });
+  const root = x.document.querySelector('#app');
+  const previous = { policy: { sources: { label: 'Previous proposal' } } };
+  const current = { policy: { sources: { label: 'Current proposal' } } };
+  const stable = { changed: () => assert.fail('export must not edit'), save: () => assert.fail('export must not save') };
+  const { configuration } = await import(`./local/configuration.js?export-remount=${++sequence}`);
+  globalThis.fetch = async path => {
+    assert.equal(path, '/local/policy-schema.json');
+    return { ok: true, json: async () => ({ properties: { sources: { type: 'object' } } }) };
+  };
+  let remount;
+  await configuration(root, previous, {
+    ...stable,
+    exportJSON: (value, filename) => {
+      assert.deepEqual(value, previous.policy);
+      assert.equal(filename, 'cq-local-configuration.json');
+      remount = configuration(root, current, stable);
+    },
+  });
+  const exportButton = root.querySelector('[data-cfg="export"]');
+  await root.onclick({ target: exportButton });
+  assert.ok(remount);
+  await remount;
+  assert.equal(root.querySelector('input[data-pointer="/sources/label"]').value, 'Current proposal');
+  assert.doesNotMatch(root.querySelector('.cfg-message').textContent, /exported/);
+  assert.deepEqual(x.writes, []);
+});
+
+test('configuration editor undo ignores a previously mounted control after a later field edit', async t => {
+  const policy = { sources: { caption: 'Saved caption', label: 'Original label' } };
+  const x = await editor(t, policy, { properties: { sources: { type: 'object' } } });
+  const removed = '/sources/caption';
+  await x.action('remove', { pointer: removed });
+  await x.action('undo-remove');
+  assert.deepEqual(x.proposal(), policy);
+  await x.action('remove', { pointer: '/sources/label' });
+  assert.equal(x.root.querySelector('input[data-pointer="/sources/label"]'), null);
+  await x.action('undo-remove');
+  assert.deepEqual(x.proposal(), policy);
+
+  await x.action('remove', { pointer: removed });
+  const previousUndo = x.root.querySelector('[data-cfg="undo-remove"]');
+  assert.ok(previousUndo.isConnected);
+  const label = x.root.querySelector('input[data-pointer="/sources/label"]');
+  label.value = 'New label';
+  label.oninput({ target: label });
+  assert.equal(previousUndo.isConnected, false);
+  const before = [...x.changed];
+  await x.root.onclick({ target: previousUndo, preventDefault() {} });
+  assert.deepEqual(x.changed, before);
+  await x.action('export');
+  assert.deepEqual(x.exports[0].value, { sources: { label: 'New label' } });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('configuration editor refuses replacement across sections until the current display draft is discarded', async t => {
+  const policy = { sources: { label: 'Saved label' }, repository: { caption: 'Saved caption' } };
+  const schema = { properties: { sources: { type: 'object' }, repository: { type: 'object' } } };
+  const x = await editor(t, policy, schema);
+  const localFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async path => { requests.push(path); return localFetch(path); };
+  await x.action('load-linux');
+  await x.action('section', { section: 'repository' });
+  x.input('input[data-pointer="/repository/caption"]', 'Unsaved caption');
+  for (const [action, description] of [['load-policy', 'loading the saved policy'],
+    ['load-linux', 'loading a different source'], ['import', 'importing']]) {
+    await x.action(action);
+    assert.equal(x.root.querySelector('.cfg-message').textContent, `Save or discard the current proposal before ${description}.`);
+    assert.equal(x.root.querySelector('input[data-pointer="/repository/caption"]').value, 'Unsaved caption');
+    assert.equal(x.root.querySelector('#cfg-dialog').open, false);
+  }
+  assert.deepEqual(requests, ['/local/linux-example.json']);
+  await x.action('discard');
+  await x.action('load-linux');
+  assert.deepEqual(requests, ['/local/linux-example.json', '/local/linux-example.json']);
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+});
+
+test('configuration editor keeps an earlier export intact across an invalid number and its correction', async t => {
+  const policy = { sources: { width: 6, caption: 'Saved caption' } };
+  const schema = { properties: { sources: { properties: { width: { type: 'number' }, caption: { type: 'string' } } } } };
+  const x = await editor(t, policy, schema);
+  const width = 'input[data-pointer="/sources/width"]';
+  await x.action('export');
+  x.input(width, '9e');
+  await x.action('export');
+  assert.match(x.root.querySelector('.cfg-message').textContent, /Correct or discard invalid numeric input/);
+  assert.equal(x.root.querySelector(width).value, '9e');
+  assert.equal(x.exports.length, 1);
+  x.input(width, '9');
+  await x.action('export');
+  assert.deepEqual(x.exports.map(item => item.value), [policy, { sources: { width: 9, caption: 'Saved caption' } }]);
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('configuration editor refuses multiple existing labels before accepting a distinct case', async t => {
+  const policy = { sources: { labels: { Legend: 'First saved label', Caption: 'Second saved label' } } };
+  const schema = { properties: { sources: { properties: {
+    labels: { type: 'object', additionalProperties: { type: 'string' } },
+  } } } };
+  const x = await editor(t, policy, schema);
+  await x.action('map-add', { pointer: '/sources/labels' });
+  const dialog = x.root.querySelector('#cfg-dialog');
+  const form = dialog.querySelector('form');
+  const key = form.querySelector('[name="key"]');
+  const submit = () => form.onsubmit({ target: form, preventDefault() {} });
+  for (const label of ['Legend', 'Caption']) {
+    key.value = label;
+    await submit();
+    assert.equal(dialog.open, true);
+    assert.equal(key.value, label);
+    assert.match(dialog.querySelector('[role="alert"]').textContent, /No sibling was overwritten/);
+    assert.deepEqual(x.proposal(), policy);
+    assert.deepEqual(x.changed, []);
+  }
+  key.value = 'legend';
+  await submit();
+  assert.equal(x.root.querySelector('#cfg-dialog').open, false);
+  assert.deepEqual(x.proposal(), { sources: { labels: { ...policy.sources.labels, legend: '' } } });
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
+});
+
+test('a single mismatched field retains its original text and inline error on open', async t => {
+  const policy = { sources: { columns: 'wide' } };
+  const schema = { properties: { sources: { properties: { columns: { type: 'integer', minimum: 1 } } } } };
+  const x = await editor(t, policy, schema);
+  const field = x.root.querySelector('input[data-pointer="/sources/columns"]').closest('.cfg-field');
+  assert.equal(field.classList.contains('invalid'), true);
+  assert.match(field.querySelector('.cfg-field-error').textContent, /expected integer/);
+  assert.equal(field.querySelector('input').value, 'wide');
+  assert.deepEqual(x.proposal(), policy);
+  assert.deepEqual(x.state.policy, policy);
+  assert.equal(x.saves(), 0);
 });

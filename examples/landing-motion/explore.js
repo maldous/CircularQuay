@@ -1,5 +1,8 @@
 import { documentation } from './explore-manifest.js';
-import { navigationGroups, groupForDocument, exploreHomeMarkup } from './explore-navigation.js';
+import {
+  navigationGroups, groupForDocument, exploreHomeMarkup, validateExploreNavigation,
+  documentSourceHref, renderSnapshotProvenance,
+} from './explore-navigation.js';
 
 const content = document.querySelector('#document-content');
 const status = document.querySelector('#document-status');
@@ -12,30 +15,11 @@ const mobileTopic = document.querySelector('#mobile-topic-link');
 let active = null;
 const moduleCache = new Map();
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-const withoutTrailingSlash = value => value.endsWith('/') ? value.slice(0, -1) : value;
-const withoutGitSuffix = value => value.endsWith('.git') ? value.slice(0, -4) : value;
-const withoutOuterSlashes = value => {
-  let result = value;
-  while (result.startsWith('/')) result = result.slice(1);
-  while (result.endsWith('/')) result = result.slice(0, -1);
-  return result;
-};
-const repositoryBase = () => {
-  const repository = String(documentation.repository || '').trim();
-  const normalized = withoutGitSuffix(withoutTrailingSlash(repository));
-  if (normalized.startsWith('http')) return normalized;
-  const path = withoutOuterSlashes(repository);
-  return path ? `https://github.com/${path}` : '';
-};
-const snapshotId = () => String(documentation.sourceFreezeManifestSha256 || documentation.snapshotSha || documentation.snapshotHash || documentation.revision || 'local');
-const snapshotShort = () => snapshotId().slice(0, 12);
-const repositoryBranch = () => String(documentation.repositoryBranch || documentation.branch || documentation.sourceBranch || 'feature/initial-implementation');
 const docHref = item => `#doc=${encodeURIComponent(item.id)}&part=${encodeURIComponent(item.parts[0].id)}`;
 
 function documentProvenance(item) {
-  const repository = repositoryBase();
-  if (!repository) return '<p class="document-provenance">Repository source unavailable for this snapshot.</p>';
-  const href = `${repository}/blob/${encodeURIComponent(repositoryBranch())}/${item.path}`;
+  const href = documentSourceHref(documentation, item.path);
+  if (!href) return '<p class="document-provenance">Repository source unavailable for this snapshot.</p>';
   return `<p class="document-provenance"><a href="${escapeHtml(href)}" rel="noreferrer">Repository source (may differ from this local snapshot)</a></p>`;
 }
 
@@ -78,23 +62,12 @@ async function documentView(next, focus = false) { active = next; setMode('docum
 } }
 function render(focus = false) { const next = route(); if (next.type === 'home') home(); else if (next.type === 'group') groupOverview(next.group); else void documentView(next, focus); }
 function initialise() {
-  if (!documentation?.documents?.length) throw new Error('Documentation manifest is empty.');
-  const assigned = new Set(navigationGroups.flatMap(group => group.documents));
-  if (assigned.size !== documentation.documents.length || documentation.documents.some(item => !assigned.has(item.id))) throw new Error('Documentation navigation is incomplete.');
-  document.querySelector('#rail-revision').textContent = `Local working-tree snapshot · ${documentation.snapshotDate} · ${snapshotShort()}`;
-  const revision = document.querySelector('#revision-stamp');
-  revision.textContent = `Local working-tree snapshot ${snapshotShort()} · ${documentation.snapshotDate}`;
-  const repository = repositoryBase();
-  const link = document.querySelector('#repository-link');
-  if (repository) {
-    link.href = `${repository}/tree/${encodeURIComponent(repositoryBranch())}`;
-  } else {
-    const note = document.createElement('span');
-    revision.classList.remove('visually-hidden');
-    note.append('Repository source unavailable. ', revision);
-    link.parentNode.append(note);
-    link.remove();
-  }
+  validateExploreNavigation(documentation);
+  renderSnapshotProvenance(documentation, {
+    rail: document.querySelector('#rail-revision'),
+    revision: document.querySelector('#revision-stamp'),
+    link: document.querySelector('#repository-link'),
+  });
   addEventListener('hashchange', () => render(true));
   render(false);
 }

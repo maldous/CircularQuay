@@ -207,4 +207,9 @@ async function isMain(entry = process.argv[1]) {
     throw error;
   }
 }
-if (await isMain()) await main();
+// Keep path matching and validation together so an alias runs the same check.
+export async function verifyEntry() {
+  if (await isMain()) await main();
+}
+
+await verifyEntry();

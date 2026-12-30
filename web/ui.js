@@ -1,6 +1,6 @@
 import { installPresentation, applyPresentation, presentationPreferences, presentationOptions } from './presentation.js';
 import { installHelp } from './help-launcher.js';
-const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const html = escapeHTML;
 const titleCase = value => value[0].toUpperCase() + value.slice(1);
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -22,6 +22,22 @@ function loadPolicySchema() {
   return policySchemaPromise;
 }
 const loadGuidedPolicyTools = () => guidedPolicyToolsPromise ||= import('./local/schema-tools.js');
+
+function landing(local) {
+  if (local) return `<main class="demo-entry"><a class="wordmark" href="#/landing">${brandMarkup('LOCAL CLIENT')}</a><h1>Environment workbench</h1><p>Local synthetic workspace. Add or import .env variables, inspect inheritance, assign providers/keys and availability windows, then validate and simulate a complete run.</p><a class="primary" href="#/workbench">DEMO · Open workbench</a><p class="hint">No login. No configuration upload. No real provider or native execution.</p><a href="#/settings">Profile & theme settings</a></main>`;
+  return `<div class="landing"><header class="landing-header"><a class="wordmark" href="#/landing">${brandMarkup('LOCAL CONFIGURATION')}</a><span class="badge">Local development · synthetic</span></header><main><h1>The right secrets,<br><em>ready for your apps.</em></h1><p class="lead">Connect the providers you already trust to the apps you approve. Shape each environment, understand every override, and keep your configuration close.</p><a class="primary cta" href="#/overview">Open the demo <span aria-hidden="true">↗</span></a><span class="caption">No login. No credentials. Reset whenever you like.</span><div class="flow" aria-label="Providers flow through local policy into approved apps"><div><span class="step">01</span><h2>Your providers</h2><p>Files · SOPS/age · Cloud stores</p></div><span aria-hidden="true">→</span><div><span class="step">02</span><h2>Your local policy</h2><p>Resolve · inspect · validate</p></div><span aria-hidden="true">→</span><div><span class="step">03</span><h2>Your approved apps</h2><p>Complete generations · explicit grants</p></div></div><div class="landing-bottom"><div><h3>Built for your workflow</h3><p>CLI, Go, Python and TypeScript SDKs. Optional MCP, enterprise identity and SCIM.</p></div><div><h3>Clear boundaries</h3><p>Configuration stays in this browser. All connections and financial actions in this preview are synthetic.</p></div><div><h3>Choose custody honestly</h3><p>Local or hosted software, with a stronger-custody migration path. Copied keys and plaintext cannot be recalled.</p></div></div></main><footer>Interactive development preview · No backend connected <a href="#/settings">Workspace settings</a></footer></div>`;
+}
+
+// This models which controls the synthetic preview shows. It grants no server access.
+function canEditRemotePreview(persona, scope, key) {
+  if (persona === 'Global administrator') return true;
+  if (persona === 'Security auditor' || persona === 'AI agent') return false;
+  if (scope === 'Account') {
+    if (['Account owner', 'Enterprise administrator'].includes(persona)) return true;
+    return persona === 'Support specialist' && key === 'support';
+  }
+  return ({ 'Support specialist': [], 'Service operator': ['operations'], 'Billing specialist': ['billing'], 'Product owner': ['customers'] }[persona] ?? []).includes(key);
+}
 
 export function start(model) {
   installHelp();
@@ -67,16 +83,12 @@ export function start(model) {
     if (state.collections.audit) state.collections.audit.rows = [...state.events];
     save();
   };
-  const canWrite = key => {
-    if (local) return true;
-    if (persona === 'Global administrator') return true;
-    if (persona === 'Security auditor' || persona === 'AI agent') return false;
-    if (scope === 'Account') {
-      if (['Account owner', 'Enterprise administrator'].includes(persona)) return true;
-      return persona === 'Support specialist' && key === 'support';
-    }
-    return ({ 'Support specialist': [], 'Service operator': ['operations'], 'Billing specialist': ['billing'], 'Product owner': ['customers'] }[persona] ?? []).includes(key);
-  };
+  const canWrite = key => local || canEditRemotePreview(persona, scope, key);
+  function allowRecordEdit(key) {
+    if (canWrite(key) && !state.collections[key]?.readonly) return true;
+    notify('Read-only synthetic capability.', true);
+    return false;
+  }
   // Guided edits patch the same local native document. UI-only plans (custody,
   // identity, fleet, hierarchy designs) never become invented native fields.
   async function syncGuided(key, next, previous) {
@@ -122,10 +134,6 @@ export function start(model) {
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   };
 
-  function landing() {
-    if (local) return `<main class="demo-entry"><a class="wordmark" href="#/landing">${brandMarkup('LOCAL CLIENT')}</a><h1>Environment workbench</h1><p>Local synthetic workspace. Add or import .env variables, inspect inheritance, assign providers/keys and availability windows, then validate and simulate a complete run.</p><a class="primary" href="#/workbench">DEMO · Open workbench</a><p class="hint">No login. No configuration upload. No real provider or native execution.</p><a href="#/settings">Profile & theme settings</a></main>`;
-    return `<div class="landing"><header class="landing-header"><a class="wordmark" href="#/landing">${brandMarkup('LOCAL CONFIGURATION')}</a><span class="badge">Local development · synthetic</span></header><main><h1>The right secrets,<br><em>ready for your apps.</em></h1><p class="lead">Connect the providers you already trust to the apps you approve. Shape each environment, understand every override, and keep your configuration close.</p><a class="primary cta" href="#/overview">Open the demo <span aria-hidden="true">↗</span></a><span class="caption">No login. No credentials. Reset whenever you like.</span><div class="flow" aria-label="Providers flow through local policy into approved apps"><div><span class="step">01</span><h2>Your providers</h2><p>Files · SOPS/age · Cloud stores</p></div><span aria-hidden="true">→</span><div><span class="step">02</span><h2>Your local policy</h2><p>Resolve · inspect · validate</p></div><span aria-hidden="true">→</span><div><span class="step">03</span><h2>Your approved apps</h2><p>Complete generations · explicit grants</p></div></div><div class="landing-bottom"><div><h3>Built for your workflow</h3><p>CLI, Go, Python and TypeScript SDKs. Optional MCP, enterprise identity and SCIM.</p></div><div><h3>Clear boundaries</h3><p>Configuration stays in this browser. All connections and financial actions in this preview are synthetic.</p></div><div><h3>Choose custody honestly</h3><p>Local or hosted software, with a stronger-custody migration path. Copied keys and plaintext cannot be recalled.</p></div></div></main><footer>Interactive development preview · No backend connected <a href="#/settings">Workspace settings</a></footer></div>`;
-  }
 
   function shell(content) {
     const collection = state.collections[route];
@@ -204,15 +212,19 @@ export function start(model) {
 
   function editDialog(key, id, inspect = false) {
     const c = state.collections[key];
-    const row = c.rows.find(item => item.id === id);
-    const dialog = document.querySelector('#editor');
+    const row = id ? c.rows.find(item => item.id === id) : undefined;
     const readonly = inspect || c.readonly || !canWrite(key);
-    dialog.innerHTML = `<div class="dialog-head"><div><h2 id="dialog-title">${row ? html(row.name) : 'Create a synthetic record'}</h2></div>${button('Close', 'close-dialog', 'aria-label="Close dialog"', 'quiet')}</div>${readonly ? `<dl class="details">${Object.entries(row || {}).map(([key, value]) => `<dt>${html(titleCase(key))}</dt><dd>${html(value)}</dd>`).join('')}</dl><p>${html(c.note || c.description)}</p>${!c.readonly && canWrite(key) ? button('Edit record', 'edit', `data-id="${html(id)}"`) : ''}` : `<form id="record-form"><div class="form-grid">${c.fields.map(f => `<label>${html(f.label)}${f.type === 'select' ? `<select name="${f.key}">${f.options.map(v => `<option ${row?.[f.key] === v ? 'selected' : ''}>${html(v)}</option>`).join('')}</select>` : f.type === 'textarea' ? `<textarea name="${f.key}" required maxlength="1000">${html(row?.[f.key])}</textarea>` : `<input name="${f.key}" type="${['number', 'datetime-local'].includes(f.type) ? f.type : 'text'}" ${f.type === 'optional' ? '' : 'required'} ${f.type === 'number' ? 'min="0" max="1000000"' : 'maxlength="512"'} value="${html(row?.[f.key])}">`}</label>`).join('')}</div><p id="form-error" class="error" role="alert"></p><div class="dialog-actions"><button>${row ? 'Save changes' : createLabel(key, 'Create record')}</button>${row ? button(['grants', 'roles', 'associations'].includes(key) ? 'Revoke' : 'Delete', 'delete', `data-id="${html(row.id)}"`, 'danger') : ''}${button('Cancel', 'close-dialog', '', 'quiet')}</div><p class="hint">Synthetic changes only. No remote authority, provider call or charge.</p></form>`}`;
+    if (!row && (readonly || id !== undefined)) {
+      notify('This preview record is unavailable.', true);
+      return;
+    }
+    const dialog = document.querySelector('#editor');
+    dialog.innerHTML = `<div class="dialog-head"><div><h2 id="dialog-title">${row ? html(row.name) : 'Create a synthetic record'}</h2></div>${button('Close', 'close-dialog', 'aria-label="Close dialog"', 'quiet')}</div>${readonly ? `<dl class="details">${Object.entries(row).map(([key, value]) => `<dt>${html(titleCase(key))}</dt><dd>${html(value)}</dd>`).join('')}</dl><p>${html(c.note || c.description)}</p>${!c.readonly && canWrite(key) ? button('Edit record', 'edit', `data-id="${html(id)}"`) : ''}` : `<form id="record-form"><div class="form-grid">${c.fields.map(f => `<label>${html(f.label)}${f.type === 'select' ? `<select name="${f.key}">${f.options.map(v => `<option ${row?.[f.key] === v ? 'selected' : ''}>${html(v)}</option>`).join('')}</select>` : f.type === 'textarea' ? `<textarea name="${f.key}" required maxlength="1000">${html(row?.[f.key])}</textarea>` : `<input name="${f.key}" type="${['number', 'datetime-local'].includes(f.type) ? f.type : 'text'}" ${f.type === 'optional' ? '' : 'required'} ${f.type === 'number' ? 'min="0" max="1000000"' : 'maxlength="512"'} value="${html(row?.[f.key])}">`}</label>`).join('')}</div><p id="form-error" class="error" role="alert"></p><div class="dialog-actions"><button>${row ? 'Save changes' : createLabel(key, 'Create record')}</button>${row ? button(['grants', 'roles', 'associations'].includes(key) ? 'Revoke' : 'Delete', 'delete', `data-id="${html(row.id)}"`, 'danger') : ''}${button('Cancel', 'close-dialog', '', 'quiet')}</div><p class="hint">Synthetic changes only. No remote authority, provider call or charge.</p></form>`}`;
     if (!dialog.open) dialog.showModal();
     const form = dialog.querySelector('form');
     if (form) form.onsubmit = async event => {
       event.preventDefault();
-      if (!canWrite(key)) return;
+      if (!allowRecordEdit(key)) return;
       const values = Object.fromEntries(new FormData(form));
       for (const f of c.fields) if (f.type === 'number') values[f.key] = Number(values[f.key]);
       const error = validateRow(key, values, row);
@@ -224,10 +236,17 @@ export function start(model) {
       }
       try { await syncGuided(key, next, row); }
       catch (error) { dialog.querySelector('#form-error').textContent = error.message; return; }
-      if (row) c.rows[c.rows.indexOf(row)] = next; else c.rows.push(next);
-      audit(row ? 'Record updated' : 'Record created', next.id);
-      dialog.close(); render(); notify('Synthetic record saved locally after browser schema/reference checks. Native validation and activation have not run.');
+      finishEdit(dialog, c.rows, row, next);
     };
+  }
+
+  function finishEdit(dialog, rows, previous, next) {
+    if (previous) rows[rows.indexOf(previous)] = next;
+    else rows.push(next);
+    audit(previous ? 'Record updated' : 'Record created', next.id);
+    dialog.close();
+    render();
+    notify('Synthetic record saved locally after browser schema/reference checks. Native validation and activation have not run.');
   }
 
   function checkPolicy(text) {
@@ -255,7 +274,7 @@ export function start(model) {
     applyTheme();
     if (route === 'configuration' && local) { model.configuration(root, state, { save: () => { refreshGuidedFromPolicy(); save(); }, exportJSON, changed: value => { dirty = value; } }); return; }
     if (route === 'workbench' && local) { model.workbench(root, state, { save, exportJSON, reset: () => { location.hash = '#/settings'; }, changed: value => { dirty = value; } }); return; }
-    if (route === 'landing') root.innerHTML = landing();
+    if (route === 'landing') root.innerHTML = landing(local);
     else root.innerHTML = shell(route === 'overview' ? overview() : route === 'identity' ? identity() : route === 'settings' ? settings() : route === 'policy' && local ? policy() : state.collections[route] ? table(route) : `<article class="panel"><p>This route is unavailable.</p><a href="${link('overview')}">Return to overview</a></article>`);
     bind();
   }
@@ -342,7 +361,7 @@ export function start(model) {
 
   function action(name, id) {
     const c = state.collections[route];
-    if (['create', 'edit', 'delete'].includes(name) && (!canWrite(route) || c?.readonly)) { notify('Read-only synthetic capability.', true); return; }
+    if (['create', 'edit', 'delete'].includes(name) && !allowRecordEdit(route)) return;
     if (name === 'close-dialog') document.querySelector('#editor').close();
     else if (name === 'create' || name === 'edit' || name === 'inspect') editDialog(route, id, name === 'inspect');
     else if (name === 'delete') {
@@ -360,7 +379,7 @@ export function start(model) {
     else if (name === 'export') exportJSON(c.rows, `cq-${model.plane}-${route}-demo.json`);
     else if (name === 'retry' || name === 'clear') { viewState = 'ready'; search = ''; filter = ''; render(); }
     else if (name === 'retry-meter') notify(state.lastMeter ? 'Last logical event reconciled. No additional meter unit or duplicate release.' : 'Simulate a logical event first.', !state.lastMeter);
-    else if (name === 'event') { audit('Demo event', local ? 'local-workspace' : 'customer-1'); render(); }
+    else if (name === 'event' && route === 'overview') { audit('Demo event', 'customer-1'); render(); }
     else if (name === 'validate-policy' || name === 'save-policy') {
       const result = document.querySelector('#policy-result');
       try {

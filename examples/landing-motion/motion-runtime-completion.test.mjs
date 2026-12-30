@@ -5,10 +5,11 @@ import { browser } from '../../web/coverage-dom-fixture.test.mjs';
 
 let sequence = 0;
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
-async function fixture(t, { reduced = false, failImages = false, sparse = false, malformedVariants = false, fontsAvailable = true, omitConnections = false } = {}) {
+async function fixture(t, { reduced = false, failImages = false, sparse = false, malformedVariants = false, fontsAvailable = true, omitConnections = false, omitHub = false } = {}) {
   const html = sparse ? '<section class="journey"><div class="ecosystem"></div></section>' : await readFile(new URL('./index.html', import.meta.url), 'utf8');
   const x = browser(t, { html }); const root = x.document.documentElement; root.lang = 'en'; root.dataset.reducedMotion = String(reduced);
   if (omitConnections) x.document.querySelector('.journey-connections').remove();
+  if (omitHub) x.document.querySelector('.hub-disc').remove();
   if (!fontsAvailable) delete x.document.fonts;
   if (failImages) x.document.imageFailures.add('*');
   const ecosystem = x.document.querySelector('.ecosystem'); ecosystem.rect = rect(0, 0, 1000, 600);
@@ -111,6 +112,50 @@ test('reducing motion stops an already queued frame while static icons load', as
   assert.equal(x.document.querySelector('.journey').classList.contains('is-delivered'), true);
 });
 
+test('restoring motion before static icons load keeps the current animated story', async t => {
+  const x = await fixture(t);
+  x.visibility(true);
+  await x.frame(32);
+  await x.frame(3100);
+  const story = x.document.querySelector('#session-story');
+  const journey = x.document.querySelector('.journey');
+  const started = { session: story.dataset.session, step: story.dataset.step, text: story.textContent };
+  assert.ok(Number(started.step) > 0);
+  assert.equal(journey.classList.contains('is-delivered'), false);
+
+  const pending = [];
+  const SyntheticImage = globalThis.Image;
+  globalThis.Image = class extends SyntheticImage {
+    set src(value) { pending.push(() => { super.src = value; }); }
+  };
+  x.root.dataset.reducedMotion = 'true';
+  x.event(x.window, 'appearance:reduced-motion');
+  assert.ok(pending.length > 0);
+  x.root.dataset.reducedMotion = 'false';
+  x.event(x.window, 'appearance:reduced-motion');
+  assert.equal(x.root.dataset.playing, 'true');
+
+  for (const load of pending.splice(0)) load();
+  await x.drain();
+  assert.deepEqual({ session: story.dataset.session, step: story.dataset.step, text: story.textContent }, started);
+  assert.equal(journey.classList.contains('is-delivered'), false);
+  assert.equal(x.root.dataset.playing, 'true');
+  assert.equal(x.frames.size, 1);
+  await x.frame(3200);
+  await x.frame(5300);
+  assert.equal(story.dataset.session, started.session);
+  assert.ok(Number(story.dataset.step) > Number(started.step));
+
+  x.root.dataset.reducedMotion = 'true';
+  x.event(x.window, 'appearance:reduced-motion');
+  assert.ok(pending.length > 0);
+  for (const load of pending.splice(0)) load();
+  await x.drain();
+  assert.equal(x.root.dataset.playing, 'false');
+  assert.equal(journey.classList.contains('is-delivered'), true);
+  assert.equal(x.frames.size, 0);
+});
+
 test('resizing, language and font events reserve only owned measurement nodes and refresh finite paths', async t => {
   const x = await fixture(t); const count = x.document.querySelectorAll('#session-story').length;
   x.ecosystem.rect = rect(0, 0, 800, 900); x.event(x.window, 'resize'); await x.frame(100);
@@ -174,6 +219,23 @@ test('the static story remains readable when its connection graphic is missing',
   assert.equal(x.document.querySelector('.journey').getAttribute('aria-busy'), 'false');
   assert.equal(story.getAttribute('aria-hidden'), null);
   assert.match(story.style.height, /^\d+px$/);
+  const clauses = story.querySelectorAll('.story-clause');
+  assert.ok(clauses.length > 0);
+  assert.ok(clauses.every(clause => clause.dataset.state === 'complete'));
+});
+
+test('the static story remains complete without a center hub and retains the shipped geometry', async t => {
+  const x = await fixture(t, { reduced: true, omitHub: true });
+  const story = x.document.querySelector('#session-story');
+  const graphic = x.document.querySelector('.journey-connections');
+  assert.equal(x.document.querySelector('.hub-disc'), null);
+  assert.equal(graphic.getAttribute('viewBox'), '0 0 760 660');
+  const markers = graphic.querySelectorAll('.flow-marker');
+  assert.ok(markers.length > 0);
+  assert.ok(markers.every(marker => marker.style.display === 'none'));
+  assert.equal(x.root.dataset.layoutReady, 'true');
+  assert.equal(x.root.dataset.playing, 'false');
+  assert.equal(story.getAttribute('aria-hidden'), null);
   const clauses = story.querySelectorAll('.story-clause');
   assert.ok(clauses.length > 0);
   assert.ok(clauses.every(clause => clause.dataset.state === 'complete'));

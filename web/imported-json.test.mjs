@@ -91,3 +91,14 @@ test('reference checks reject inherited names and accept only declared own speci
     assert.deepEqual(referenceErrors(declared), []);
   }
 });
+
+test('a truncated list import is refused before the complete first row can replace the draft', () => {
+  const original = { labels: ['Retain this label'] };
+  let draft = original;
+  const replace = text => { draft = parseDocument(text); };
+
+  assert.throws(() => replace('{"labels": ["Partial"'), /Expected comma or end of array/);
+  assert.equal(draft, original);
+  replace('{"labels": ["Complete"]}');
+  assert.deepEqual(draft, { labels: ['Complete'] });
+});

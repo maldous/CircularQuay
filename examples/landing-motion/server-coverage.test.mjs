@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { Writable } from 'node:stream';
 import { assets, handleRequest } from './server.mjs';
+import { readSitePage } from './render-site-header.mjs';
 
 class Response extends Writable {
   constructor() { super(); this.chunks = []; }
@@ -42,4 +43,17 @@ test('closed preview reports a removed registered synthetic asset as not found',
   } finally {
     assets.delete(route);
   }
+});
+
+test('rendered landing pages preserve the byte length and type for GET and HEAD', async () => {
+  const page = await readSitePage('explore.html');
+  const get = await request('/explore');
+  const head = await request('/explore.html', 'HEAD');
+  assert.equal(get.status, 200);
+  assert.equal(head.status, 200);
+  assert.equal(get.headers['Content-Length'], page.length);
+  assert.deepEqual(head.headers, get.headers);
+  assert.equal(get.headers['Content-Type'], 'text/html; charset=utf-8');
+  assert.deepEqual(Buffer.concat(get.chunks), page);
+  assert.equal(head.chunks.length, 0);
 });

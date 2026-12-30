@@ -26,13 +26,18 @@ export function validateHelpAsset(value) {
   return value;
 }
 
+function validateHelpAssetRole(value, role) {
+  const asset = validateHelpAsset(value);
+  if (!asset.path.startsWith(`/help/generated/${role}-`)) fail();
+}
+
 export function validateHelpManifest(value) {
   exactObject(value, ['contractId', 'schemaVersion', 'contentVersion', 'authoringSchemaSha256', 'catalog', 'search']);
   if (value.contractId !== 'cq.help.distribution' || value.schemaVersion !== 1 || value.authoringSchemaSha256 !== schemaHash) fail();
+  version(helpRelease.contentVersion, `sha256:${helpRelease.sourceSha256}`);
   version(value.contentVersion, helpRelease.contentVersion);
-  if (helpRelease.contentVersion !== `sha256:${helpRelease.sourceSha256}`) fail();
-  validateHelpAsset(value.catalog); validateHelpAsset(value.search);
-  if (!value.catalog.path.startsWith('/help/generated/catalog-') || !value.search.path.startsWith('/help/generated/search-')) fail();
+  validateHelpAssetRole(value.catalog, 'catalog');
+  validateHelpAssetRole(value.search, 'search');
   return value;
 }
 

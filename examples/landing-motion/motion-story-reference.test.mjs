@@ -53,7 +53,7 @@ test('story reference matching preserves the longest product name across case an
   }
 });
 
-test('a layout resize updates the motion paths while playback stays offscreen', async t => {
+test('a layout resize updates paths immediately offscreen and on the next frame during playback', async t => {
   const { view, root, ecosystem } = await motionFixture(t, 'resize');
   const svg = view.document.querySelector('.journey-connections');
   const session = root.dataset.session;
@@ -74,6 +74,16 @@ test('a layout resize updates the motion paths while playback stays offscreen', 
   assert.equal(root.dataset.session, session);
   assert.equal(root.dataset.playing, 'false');
   assert.equal(view.frames.size, 0);
+
+  view.observers.intersection[0].callback([{ isIntersecting: true }]);
+  assert.equal(root.dataset.playing, 'true');
+  ecosystem.rect = size(820, 640);
+  view.observers.resize[0].callback([{ target: ecosystem, contentRect: ecosystem.rect }]);
+  assert.equal(svg.getAttribute('viewBox'), '0 0 740 900');
+  await view.frame(96);
+  assert.equal(svg.getAttribute('viewBox'), '0 0 820 640');
+  assert.doesNotMatch(route.getAttribute('d'), /NaN|undefined|Infinity/);
+  assert.equal(root.dataset.session, session);
 });
 
 test('the motion font watcher waits for the available font set and refreshes only on completion', async t => {

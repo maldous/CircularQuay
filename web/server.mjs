@@ -38,6 +38,32 @@ function acceptsBrotliEncoding(header) {
   });
 }
 
+function negotiateImmutableHelp(header) {
+  const preferences = new Map();
+  for (const entry of String(header || '').split(',')) {
+    const coding = entry.trim().split(';', 1)[0].trim().toLowerCase();
+    let accepted;
+    if (coding === 'br') {
+      // A malformed explicit Brotli preference cannot inherit a wildcard.
+      accepted = acceptsBrotliEncoding(entry);
+    } else {
+      const match = /^(?:identity|\*)(?:\s*;\s*q=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?))?$/i.exec(entry.trim());
+      if (!match) continue;
+      accepted = match[1] === undefined || Number(match[1]) > 0;
+    }
+    preferences.set(coding, preferences.get(coding) === true || accepted);
+  }
+  const wildcard = preferences.get('*');
+  return {
+    brotli: preferences.get('br') ?? wildcard ?? false,
+    identity: preferences.get('identity') ?? wildcard ?? true,
+  };
+}
+
+export function previewContentType(name) {
+  return types[extname(name)] || 'application/octet-stream';
+}
+
 function isContained(directory, path) {
   const remainder = relative(directory, path);
   return remainder !== '' && remainder !== '..' && !remainder.startsWith(`..${sep}`) && !isAbsolute(remainder);
@@ -56,7 +82,9 @@ function sameFileSnapshot(expected, actual) {
     expected.size === actual.size && expected.mtimeNs === actual.mtimeNs && expected.ctimeNs === actual.ctimeNs;
 }
 
-async function trustedAssetPath(directory, name) {
+// Capture path identity separately from reading a descriptor. A snapshot is
+// evidence about a named preview asset only at the instant of observation.
+export async function capturePreviewAsset(directory, name, allowMissingLeaf = false) {
   const path = resolve(directory, name);
   if (!isContained(directory, path)) return null;
   const parents = [];
@@ -68,7 +96,16 @@ async function trustedAssetPath(directory, name) {
   const components = name.split('/');
   for (const [index, component] of components.entries()) {
     current = join(current, component);
-    const info = await lstat(current, { bigint: true });
+    let info;
+    try {
+      info = await lstat(current, { bigint: true });
+    } catch (error) {
+      // ENOENT permits a plain fallback only if the captured parents still
+      // identify the same directories.
+      if (allowMissingLeaf && index === components.length - 1 && error.code === 'ENOENT' &&
+          await assetParentsMatch(parents)) return null;
+      throw error;
+    }
     if (info.isSymbolicLink() || !sameIdentity(info, info)) return null;
     if (index < components.length - 1) {
       if (!info.isDirectory()) return null;
@@ -79,38 +116,61 @@ async function trustedAssetPath(directory, name) {
     }
   }
   const [canonicalDirectory, canonicalPath] = await Promise.all([realpath(directory), realpath(path)]);
-  return isContained(canonicalDirectory, canonicalPath) ? { path, directory, expected, parents, canonicalDirectory, canonicalPath } : null;
+  return bindCanonicalLocation({ path, directory, expected, parents }, canonicalDirectory, canonicalPath);
 }
 
-async function assetPathMatches(trusted) {
-  for (const parent of trusted.parents) {
+// A resolved location must satisfy containment independently of its lexical name.
+export function bindCanonicalLocation(snapshot, canonicalDirectory, canonicalPath) {
+  if (!isContained(canonicalDirectory, canonicalPath)) return null;
+  return { ...snapshot, canonicalDirectory, canonicalPath };
+}
+
+async function assetParentsMatch(parents) {
+  for (const parent of parents) {
     const current = await lstat(parent.path, { bigint: true });
     if (!current.isDirectory() || current.isSymbolicLink() || !sameIdentity(parent.info, current)) return false;
   }
+  return true;
+}
+
+async function assetPathMatches(trusted) {
+  if (!await assetParentsMatch(trusted.parents)) return false;
   const named = await lstat(trusted.path, { bigint: true });
   if (!sameFileSnapshot(trusted.expected, named)) return false;
   const [directory, path] = await Promise.all([realpath(trusted.directory), realpath(trusted.path)]);
   return directory === trusted.canonicalDirectory && path === trusted.canonicalPath && isContained(directory, path);
 }
 
-async function readTrustedAsset(directory, name) {
-  const trusted = await trustedAssetPath(directory, name);
+// The Windows implementation depends on the path and file identity checks on
+// both sides of the read. It does not have the POSIX no-follow open flag.
+export function previewReadFlags(platform) {
+  return constants.O_RDONLY | (platform === 'win32' ? 0 : constants.O_NOFOLLOW);
+}
+
+async function readTrustedAsset(directory, name, { allowMissingLeaf = false } = {}) {
+  const trusted = await capturePreviewAsset(directory, name, allowMissingLeaf);
   if (!trusted) return null;
-  const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW);
-  const file = await open(trusted.path, flags);
+  const file = await open(trusted.path, previewReadFlags(process.platform));
   try {
-    const opened = await file.stat({ bigint: true });
-    // Compare the descriptor to the PRE-open file snapshot before reading any
-    // payload. Post-open pathname and fd agreement alone does not prove trust.
-    if (!sameFileSnapshot(trusted.expected, opened) || opened.size < 0n || opened.size > BigInt(maximumAssetBytes)) return null;
-    if (!await assetPathMatches(trusted)) return null;
-    const bytes = await readBoundedAsset(file, Number(opened.size));
-    const after = await file.stat({ bigint: true });
-    if (!bytes || !sameFileSnapshot(opened, after) || !await assetPathMatches(trusted)) return null;
-    return bytes;
+    // Wait for both identity checks before closing the descriptor.
+    return await readPreviewSnapshot(trusted, file);
   } finally {
     await file.close();
   }
+}
+
+// The caller owns the handle. Verify the captured name, parent directories
+// and open descriptor on both sides of the bounded read.
+export async function readPreviewSnapshot(trusted, file) {
+  const opened = await file.stat({ bigint: true });
+  // Compare the descriptor to the PRE-open file snapshot before reading any
+  // payload. Post-open pathname and fd agreement alone does not prove trust.
+  if (!sameFileSnapshot(trusted.expected, opened) || opened.size < 0n || opened.size > BigInt(maximumAssetBytes)) return null;
+  if (!await assetPathMatches(trusted)) return null;
+  const bytes = await readBoundedAsset(file, Number(opened.size));
+  const after = await file.stat({ bigint: true });
+  if (!bytes || !sameFileSnapshot(opened, after) || !await assetPathMatches(trusted)) return null;
+  return bytes;
 }
 
 // This value-level predicate is independently useful at bounded-read adapters.
@@ -121,7 +181,9 @@ export function isValidAssetReadCount(value) {
 
 export { sameIdentity as matchesAssetIdentityRecord, isContained as isContainedAssetPath };
 
-async function readBoundedAsset(file, expectedSize) {
+// Read exactly the snapshot size, allowing one extra byte to detect a length
+// mismatch. The caller owns the positional read adapter and its lifetime.
+export async function readBoundedAsset(file, expectedSize) {
   if (!Number.isSafeInteger(expectedSize) || expectedSize < 0 || expectedSize > maximumAssetBytes) return null;
   const buffer = Buffer.alloc(Math.min(expectedSize + 1, maximumAssetBytes + 1));
   let read = 0;
@@ -210,12 +272,16 @@ export function createPreview(plane, sourceRoot = root) {
     if (!shared.has(name) && !assets[plane].has(name)) return reject(404);
     try {
       const immutableHelp = /^help\/generated\/.+-[a-f0-9]{64}\.json$/.test(name);
-      const acceptsBrotli = acceptsBrotliEncoding(request.headers['accept-encoding']);
-      let bytes = immutableHelp && acceptsBrotli ? await readTrustedAsset(directory, name + '.br') : null;
+      const encoding = request.headers['accept-encoding'];
+      const helpEncodings = immutableHelp ? negotiateImmutableHelp(encoding) : null;
+      const acceptsBrotli = helpEncodings ? helpEncodings.brotli : acceptsBrotliEncoding(encoding);
+      if (immutableHelp) headers.Vary = 'Accept-Encoding';
+      let bytes = immutableHelp && acceptsBrotli
+        ? await readTrustedAsset(directory, name + '.br', { allowMissingLeaf: true }) : null;
       if (bytes) headers['Content-Encoding'] = 'br';
       else bytes = await readTrustedAsset(directory, name);
-      if (immutableHelp) headers.Vary = 'Accept-Encoding';
       if (!bytes) return reject(404);
+      if (helpEncodings && !headers['Content-Encoding'] && !helpEncodings.identity) return reject(406);
       if (/\.(?:js|css)$/.test(name) && bytes.length >= 1024) {
         headers.Vary = 'Accept-Encoding';
         if (acceptsBrotli) {
@@ -224,7 +290,7 @@ export function createPreview(plane, sourceRoot = root) {
         }
       }
       if (immutableHelp) headers['Cache-Control'] = 'public, max-age=31536000, immutable';
-      response.writeHead(200, { ...headers, 'Content-Type': types[extname(name)] || 'application/octet-stream' });
+      response.writeHead(200, { ...headers, 'Content-Type': previewContentType(name) });
       response.end(request.method === 'HEAD' ? undefined : bytes);
     } catch { reject(404); }
   });
@@ -257,7 +323,13 @@ export function startDevelopmentPreview({ sourceRoot = root, ports = [5180, 5181
   return { servers, watcher, close };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const preview = startDevelopmentPreview();
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, preview.close);
+export function runDevelopmentPreviewEntry({
+  entry = process.argv[1], start = startDevelopmentPreview, signals = process,
+} = {}) {
+  if (entry !== fileURLToPath(import.meta.url)) return;
+  const preview = start();
+  signals.on('SIGINT', preview.close);
+  signals.on('SIGTERM', preview.close);
 }
+
+runDevelopmentPreviewEntry();

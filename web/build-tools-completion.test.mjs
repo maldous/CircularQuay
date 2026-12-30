@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, copyFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, copyFile, symlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
 import path from 'node:path';
 import os from 'node:os';
+import { runDirectEntry } from './tools/direct-entry.mjs';
 import { buildHelp, isHelpBuildEntry } from './tools/build-help.mjs';
 import { checkFrontend, isCheckEntry, reportFrontendCheck, runFrontendCheck, syntaxCheckFailure } from './check.mjs';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -36,14 +37,34 @@ test('syntax checker runs only fixed pinned-Node --check over owned source files
   assert.equal(await isHelpBuildEntry(new URL('./tools/build-help.mjs', import.meta.url)), true); assert.equal(await isCheckEntry(new URL('./check.mjs', import.meta.url)), true); assert.equal(await isCheckEntry(''), false); assert.equal(await isHelpBuildEntry(path.join(root, 'missing')), false); assert.equal(await isCheckEntry(path.join(root, 'ignored.txt')), false);
 });
 
-test('both build entry checks distinguish a missing path from a malformed one', async t => {
+test('both build entry checks follow directory aliases and distinguish missing, nonmatching and malformed paths', async t => {
   const root = await owned(t);
   const missing = path.join(root, 'absent.mjs');
-  for (const isEntry of [isCheckEntry, isHelpBuildEntry]) {
+  const { fileURLToPath } = await import('node:url');
+  for (const [isEntry, filename] of [[isCheckEntry, './check.mjs'], [isHelpBuildEntry, './tools/build-help.mjs']]) {
+    const entry = new URL(filename, import.meta.url);
+    const name = path.basename(fileURLToPath(entry));
+    const aliasDirectory = path.join(root, name + '-alias');
+    await symlink(fileURLToPath(new URL('.', entry)), aliasDirectory, 'junction');
+    assert.equal(await isEntry(entry), true);
+    assert.equal(await isEntry(path.join(aliasDirectory, name)), true);
+    assert.equal(await isEntry(new URL(import.meta.url)), false);
     assert.equal(await isEntry(''), false);
     assert.equal(await isEntry(missing), false);
     await assert.rejects(isEntry(missing + '\0'), { code: 'ERR_INVALID_ARG_VALUE' });
   }
+});
+
+test('the developer CLI dispatcher awaits only the matching module and preserves its failure', async () => {
+  const calls = [];
+  const main = async label => { await Promise.resolve(); calls.push(label); };
+  await runDirectEntry(new URL('./check.mjs', import.meta.url), main, 'other');
+  assert.deepEqual(calls, []);
+  await runDirectEntry(import.meta.url, main, 'completed');
+  assert.deepEqual(calls, ['completed']);
+
+  const failure = new Error('owned CLI failure');
+  await assert.rejects(runDirectEntry(import.meta.url, async () => { throw failure; }), error => error === failure);
 });
 
 test('help check mode validates existing artifacts without publication or stale-file deletion', async t => {

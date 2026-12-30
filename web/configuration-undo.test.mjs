@@ -17,6 +17,9 @@ class EditorRoot {
   picker = {};
   set innerHTML(value) {
     this.markup = value;
+    // Replacing the markup detaches the previous loading marker or editor.
+    const selector = value.startsWith('<main data-cfg-loading') ? '[data-cfg-loading]' : '.configuration';
+    this.children = [{ selector }];
     this.controls = [...value.matchAll(/<(?:input|select)\b[^>]*data-pointer="([^"]*)"[^>]*data-type="([^"]*)"[^>]*>/g)].map(match => ({
       dataset: { pointer: decode(match[1]), type: match[2] },
       value: decode(/\bvalue="([^"]*)"/.exec(match[0])?.[1] ?? ''),
@@ -26,6 +29,7 @@ class EditorRoot {
   }
   get innerHTML() { return this.markup; }
   querySelector(selector) {
+    if (selector === this.children[0].selector) return this.children[0];
     return ({ '.cfg-more': this.more, '.cfg-message': this.message, '#cfg-search': this.search, '#cfg-section-picker': this.picker })[selector] ?? null;
   }
   querySelectorAll(selector) { return selector === '[data-pointer][data-type]' ? this.controls : []; }
@@ -88,4 +92,10 @@ test('undo still restores invalid numeric input retained before the removal', as
   await root.click('save');
   assert.match(root.message.textContent, /invalid numeric inputs before saving/);
   assert.deepEqual(state.policy, policy);
+
+  root.input('/observability/timeout_seconds', '6');
+  await root.click('save');
+  assert.match(root.message.textContent, /Saved locally/);
+  assert.deepEqual(state.policy.observability, { ...policy.observability, timeout_seconds: 6 });
+  assert.deepEqual(state.nativeEditor.document, state.policy);
 });

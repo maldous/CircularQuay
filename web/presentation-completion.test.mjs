@@ -285,6 +285,37 @@ test('the system theme label follows device changes and preserves an explicit li
   assert.equal(x.document.documentElement.dataset.theme, 'light');
 });
 
+test('a media query with a match but no event API still renders system and explicit choices', async t => {
+  const x = browser(t, { html: '<input id="draft" value="Still editing">' });
+  const media = { matches: true };
+  const queries = [];
+  x.window.matchMedia = query => {
+    queries.push(query);
+    return media;
+  };
+  const draft = x.document.querySelector('#draft');
+  draft.focus();
+  const { installPresentation } = await load('presentation.js');
+  const controller = installPresentation();
+  const root = x.document.documentElement;
+  const summary = x.document.querySelector('[data-summary-theme]');
+  assert.equal(summary.textContent, 'Dark');
+  assert.equal(root.dataset.theme, 'system');
+  assert.deepEqual(queries, ['(prefers-color-scheme: dark)']);
+  assert.deepEqual(x.writes, []);
+
+  controller.set('theme', 'light');
+  assert.equal(summary.textContent, 'Light');
+  assert.equal(root.dataset.theme, 'light');
+  media.matches = false;
+  controller.clear('theme');
+  assert.equal(summary.textContent, 'Light');
+  assert.equal(root.dataset.theme, 'system');
+  assert.equal(x.document.activeElement, draft);
+  assert.equal(draft.value, 'Still editing');
+  assert.deepEqual(x.sources, []);
+});
+
 test('blocked browser storage access and absent optional media API still apply the presentation without transport', async t => {
   const x = browser(t); Object.defineProperty(x.window, 'localStorage', { configurable: true, get() { throw Error('synthetic blocked access'); } }); delete x.window.matchMedia;
   const module = await load('presentation.js'); module.installPresentation(); assert.equal(module.presentationPreferences().snapshot().persistence, 'memory'); assert.equal(module.applyPresentation().language, 'en');

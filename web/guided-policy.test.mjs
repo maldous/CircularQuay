@@ -160,3 +160,22 @@ test('guided identifier collisions and retained invalid drafts never overwrite a
   assert.deepEqual(state.nativeEditor.original, draft);
   assert.deepEqual(state.nativeEditor.document, draft);
 });
+
+test('a guided workload clone cannot replace the original and can be renamed without moving grants', () => {
+  const policy = canonicalPolicy();
+  const original = workloadRow('reference-api');
+  const preview = workloadRow('preview');
+  policy.workloads.preview = copy(policy.workloads[original.name]);
+  const before = copy(policy);
+
+  assert.throws(() => prepareGuidedPolicyChange(policy, 'workloads', original, preview, schema),
+    /workload with that identifier already exists/);
+  assert.deepEqual(policy, before);
+
+  const proposed = prepareGuidedPolicyChange(policy, 'workloads', workloadRow('preview-copy'), preview, schema);
+  assert.equal(Object.hasOwn(proposed.workloads, preview.name), false);
+  assert.deepEqual(proposed.workloads['preview-copy'], before.workloads.preview);
+  assert.deepEqual(proposed.workloads[original.name], before.workloads[original.name]);
+  assert.deepEqual(proposed.grants, before.grants);
+  assert.deepEqual(policy, before);
+});

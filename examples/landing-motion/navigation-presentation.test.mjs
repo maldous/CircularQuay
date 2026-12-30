@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { browser, publicHelpFetcher } from '../../web/coverage-dom-fixture.test.mjs';
 import { documentation } from './explore-manifest.js';
-import { exploreHomeMarkup, groupForDocument } from './explore-navigation.js';
+import {
+  exploreHomeMarkup, groupForDocument, navigationGroups, validateExploreNavigation,
+  documentSourceHref, renderSnapshotProvenance,
+} from './explore-navigation.js';
 
 const header = readFileSync(new URL('./site-header.html', import.meta.url), 'utf8');
 const explore = readFileSync(new URL('./explore.html', import.meta.url), 'utf8');
@@ -17,6 +20,71 @@ function visitExplore(view, hash) {
   view.location.hash = hash;
   view.event(view.window, 'hashchange');
 }
+
+test('Explore catalog validation distinguishes incomplete outlines from complete snapshots', () => {
+  const documents = navigationGroups.flatMap(group => group.documents.map(id => ({ id })));
+  const missing = documents.slice(0, -1);
+  const unknown = [...missing, { id: 'unknown-archived-document' }];
+  assert.doesNotThrow(() => validateExploreNavigation({ documents }));
+  assert.throws(() => validateExploreNavigation({}), /^Error: Documentation manifest is empty\.$/);
+  assert.throws(() => validateExploreNavigation({ documents: [] }), /^Error: Documentation manifest is empty\.$/);
+  assert.throws(() => validateExploreNavigation({ documents: missing }), /^Error: Documentation navigation is incomplete\.$/);
+  assert.throws(() => validateExploreNavigation({ documents: unknown }), /^Error: Documentation navigation is incomplete\.$/);
+  const duplicate = [...missing, { id: documents[0].id }];
+  assert.throws(() => validateExploreNavigation({ documents: duplicate }), /^Error: Documentation navigation is incomplete\.$/);
+  assert.doesNotThrow(() => validateExploreNavigation({ documents: [...documents].reverse() }));
+});
+
+test('Explore snapshot provenance renders independent linked and local footers', t => {
+  const { document, sources } = browser(t);
+  const linked = {
+    repository: 'https://preview.example.invalid/owned/reader.git/',
+    repositoryBranch: 'release/linked-preview',
+    sourceFreezeManifestSha256: '0123456789abcdef',
+    snapshotDate: '2026-11-12',
+  };
+  const local = { snapshotSha: 'local-archive-version', snapshotDate: '2026-11-13' };
+  const snapshot = catalog => {
+    const page = document.createElement('div');
+    page.innerHTML = explore;
+    renderSnapshotProvenance(catalog, {
+      rail: page.querySelector('#rail-revision'),
+      revision: page.querySelector('#revision-stamp'),
+      link: page.querySelector('#repository-link'),
+    });
+    return page;
+  };
+  const linkedPage = snapshot(linked);
+  const localPage = snapshot(local);
+
+  const link = linkedPage.querySelector('#repository-link');
+  assert.equal(link.getAttribute('href'),
+    'https://preview.example.invalid/owned/reader/tree/release%2Flinked-preview');
+  assert.equal(link.getAttribute('rel'), 'noreferrer');
+  assert.equal(link.querySelector('#revision-stamp').textContent,
+    'Local working-tree snapshot 0123456789ab · 2026-11-12');
+  assert.equal(documentSourceHref(linked, 'docs/architecture.md'),
+    'https://preview.example.invalid/owned/reader/blob/release%2Flinked-preview/docs/architecture.md');
+  const legacy = {
+    repository: '/example/archived-preview/',
+    branch: 'release/previous-preview',
+    sourceBranch: 'release/fallback-preview',
+  };
+  assert.equal(documentSourceHref(legacy, 'docs/architecture.md'),
+    'https://github.com/example/archived-preview/blob/release%2Fprevious-preview/docs/architecture.md');
+
+  assert.equal(localPage.querySelector('#repository-link'), null);
+  const localStamp = localPage.querySelector('.site-footer #revision-stamp');
+  assert.equal(localStamp.closest('[href]'), null);
+  assert.equal(localStamp.classList.contains('visually-hidden'), false);
+  assert.equal(localStamp.textContent, 'Local working-tree snapshot local-archiv · 2026-11-13');
+  assert.equal(localStamp.parentElement.textContent,
+    'Repository source unavailable. Local working-tree snapshot local-archiv · 2026-11-13');
+  assert.equal(localPage.querySelector('#rail-revision').textContent,
+    'Local working-tree snapshot · 2026-11-13 · local-archiv');
+  assert.equal(documentSourceHref(local, 'docs/architecture.md'), '');
+  assert.deepEqual(sources, []);
+});
 
 test('landing links open featured chapters and the full Explore menu opens topic overviews', async t => {
   const view = browser(t, { html: '<section data-explore-menu></section><div id="topics"></div>' });
@@ -289,6 +357,40 @@ test('the Explore source link preserves an entity-shaped sequence in the reposit
   assert.equal(document.querySelector('#repository-link').getAttribute('href'), `${source}/tree/feature%2Finitial-implementation`);
   assert.equal(document.querySelector('.document-provenance a').getAttribute('href'),
     `${source}/blob/feature%2Finitial-implementation/docs/architecture.md`);
+  assert.deepEqual(view.sources, []);
+});
+
+test('the Explore source link preserves an archived branch for absolute and owner-relative repositories', async t => {
+  const view = browser(t, { html: explore, hash: '' });
+  const repository = documentation.repository;
+  const branch = Object.getOwnPropertyDescriptor(documentation, 'sourceBranch');
+  view.beforeRestore(() => {
+    documentation.repository = repository;
+    if (branch) Object.defineProperty(documentation, 'sourceBranch', branch);
+    else delete documentation.sourceBranch;
+  });
+  documentation.sourceBranch = 'release/offline-preview';
+  documentation.repository = 'https://preview.example.invalid/owned/reader.git/';
+  await loadPageScript('explore');
+
+  const { document } = view;
+  const status = document.querySelector('#document-status');
+  const content = document.querySelector('#document-content');
+  assert.equal(document.querySelector('#repository-link').getAttribute('href'),
+    'https://preview.example.invalid/owned/reader/tree/release%2Foffline-preview');
+  visitExplore(view, '#doc=docs-architecture');
+  await view.until(() => status.hidden);
+  const absolute = content.querySelector('.document-provenance a');
+  assert.equal(absolute.getAttribute('href'),
+    'https://preview.example.invalid/owned/reader/blob/release%2Foffline-preview/docs/architecture.md');
+  assert.equal(absolute.getAttribute('rel'), 'noreferrer');
+
+  documentation.repository = '/example/archived-preview/';
+  visitExplore(view, '#doc=docs-verification');
+  await view.until(() => status.hidden);
+  assert.equal(content.querySelector('h1').textContent, 'Testing and verification');
+  assert.equal(content.querySelector('.document-provenance a').getAttribute('href'),
+    'https://github.com/example/archived-preview/blob/release%2Foffline-preview/docs/verification.md');
   assert.deepEqual(view.sources, []);
 });
 

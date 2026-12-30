@@ -1,6 +1,7 @@
 import { createHelpStore } from './help-store.js';
 
-const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+// Render text from validated help data or Markdown fragments.
+const escape = text => text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const store = createHelpStore();
 
 // Markdown is a presentation subset, never HTML. Even code, links, placeholders
@@ -59,6 +60,7 @@ export function mountHelp(root, { topic = '', close, standalone = false } = {}) 
   let selected = topic;
   let timer;
   let disposed = false;
+  const isCurrent = (request, latest) => !disposed && request === latest;
   root.innerHTML = `<header class="help-heading"><div><h1>Help & search</h1><p>Guides, controls and examples</p></div>${close ? '<button type="button" data-help-close class="quiet">Close</button>' : ''}</header><div class="help-query"><label for="help-query">Search the manual<input id="help-query" type="search" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Try “load example” or “TypeScript”"></label><p>Search runs on this device. Articles load as you open them.</p></div><div class="help-status" role="status" aria-live="polite">Loading the help catalog…</div><div class="help-layout"><nav class="help-results" aria-label="Help topics"></nav><article class="help-article" tabindex="-1" aria-label="Help article"><h2>Find a guide</h2><p>Search all available guide text, or choose a topic.</p></article></div>`;
   const input = root.querySelector('#help-query');
   const status = root.querySelector('.help-status');
@@ -78,10 +80,11 @@ export function mountHelp(root, { topic = '', close, standalone = false } = {}) 
     article.innerHTML = '<p role="status">Loading article…</p>';
     try {
       const value = await store.article(id);
-      if (disposed || current !== generation) return;
-      article.innerHTML = `<h2>${escape(value.title)}</h2><p class="help-capability">${escape(value.capabilityStatus)}</p><div class="help-body">${helpMarkdown(value.bodyMarkdown)}</div><details class="help-references"><summary>Source references</summary><ul>${value.canonicalRefs.map(reference => `<li>${escape(reference.repoPath)}</li>`).join('')}</ul></details>${standalone ? '' : `<a class="help-page-link" href="/help.html#${escape(id)}" target="_blank" rel="noopener">Open this guide in a new tab</a>`}`;
-      if (moveFocus) { article.focus(); article.scrollTop = 0; }
-    } catch { if (!disposed && current === generation) { article.innerHTML = '<h2>Article unavailable</h2><p role="alert">The article could not be loaded or verified. Your workspace is unchanged.</p><button type="button" data-help-retry>Try article again</button>'; } }
+      if (isCurrent(current, generation)) {
+        article.innerHTML = `<h2>${escape(value.title)}</h2><p class="help-capability">${escape(value.capabilityStatus)}</p><div class="help-body">${helpMarkdown(value.bodyMarkdown)}</div><details class="help-references"><summary>Source references</summary><ul>${value.canonicalRefs.map(reference => `<li>${escape(reference.repoPath)}</li>`).join('')}</ul></details>${standalone ? '' : `<a class="help-page-link" href="/help.html#${escape(id)}" target="_blank" rel="noopener">Open this guide in a new tab</a>`}`;
+        if (moveFocus) { article.focus(); article.scrollTop = 0; }
+      }
+    } catch { if (isCurrent(current, generation)) { article.innerHTML = '<h2>Article unavailable</h2><p role="alert">The article could not be loaded or verified. Your workspace is unchanged.</p><button type="button" data-help-retry>Try article again</button>'; } }
   }
   async function updateSearch() {
     const current = ++queryGeneration;
@@ -90,9 +93,10 @@ export function mountHelp(root, { topic = '', close, standalone = false } = {}) 
     status.textContent = query.trim() ? 'Searching locally…' : 'Loading topics…';
     try {
       const documents = query.trim() ? await store.search(query) : (await store.catalog()).documents.filter(item => !item.id.startsWith('control-'));
-      if (disposed || current !== queryGeneration) return;
-      list(documents); status.textContent = `${documents.length} ${query.trim() ? 'matching articles' : 'guides; search also covers controls'}`;
-    } catch { if (!disposed && current === queryGeneration) { reportError(); results.innerHTML = '<button type="button" data-help-reload>Try loading help again</button>'; } }
+      if (isCurrent(current, queryGeneration)) {
+        list(documents); status.textContent = `${documents.length} ${query.trim() ? 'matching articles' : 'guides; search also covers controls'}`;
+      }
+    } catch { if (isCurrent(current, queryGeneration)) { reportError(); results.innerHTML = '<button type="button" data-help-reload>Try loading help again</button>'; } }
   }
   input.oninput = () => { clearTimeout(timer); queryGeneration += 1; timer = setTimeout(updateSearch, 100); };
   input.onkeydown = event => {

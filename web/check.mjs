@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { readdir, realpath } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { isDirectEntry, runDirectEntry } from './tools/direct-entry.mjs';
 
 export async function checkFrontend(root) {
   for (const directory of ['', 'local/', 'remote/', 'help/', 'tools/']) {
@@ -21,10 +22,8 @@ export function syntaxCheckFailure(result) {
   return null;
 }
 
-export async function isCheckEntry(entry = process.argv[1]) {
-  if (!entry) return false;
-  try { return await realpath(entry) === await realpath(fileURLToPath(import.meta.url)); }
-  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+export function isCheckEntry(entry) {
+  return isDirectEntry(import.meta.url, entry);
 }
 
 export function reportFrontendCheck(result, io = {}, output = process) {
@@ -41,4 +40,4 @@ export function reportFrontendCheck(result, io = {}, output = process) {
 export async function runFrontendCheck(root, { error, line, setExit } = {}) {
   return reportFrontendCheck(await checkFrontend(root), { error, line, setExit });
 }
-if (await isCheckEntry()) await runFrontendCheck(fileURLToPath(new URL('.', import.meta.url)));
+await runDirectEntry(import.meta.url, runFrontendCheck, fileURLToPath(new URL('.', import.meta.url)));

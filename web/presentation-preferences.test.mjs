@@ -22,6 +22,28 @@ test('presentation storage is closed, bounded and never accepts unrelated worksp
   assert.deepEqual(readPresentation('{"version":1,"language":"system"}'), { version: 1, language: 'system' });
 });
 
+test('the stored preference limit accepts 256 characters and rejects the same record at 257', () => {
+  const record = { version: 1, language: 'ar', theme: 'dark' };
+  const atLimit = JSON.stringify(record).padEnd(256);
+  const oversized = atLimit + ' ';
+  assert.deepEqual(readPresentation(atLimit), record);
+  assert.throws(() => readPresentation(oversized), { message: 'Unsupported presentation storage.' });
+
+  const available = memory(atLimit);
+  const owned = createPresentationPreferences({ storage: available, browserLanguages: ['en-NZ'] }).snapshot();
+  assert.equal(owned.persistence, 'available');
+  assert.deepEqual(owned.device, record);
+
+  const refused = memory(oversized);
+  const fallback = createPresentationPreferences({ storage: refused, browserLanguages: ['en-NZ'] }).snapshot();
+  assert.equal(fallback.persistence, 'memory');
+  assert.equal(fallback.language, 'en');
+  assert.equal(fallback.theme, 'system');
+  assert.deepEqual(fallback.device, { version: 1 });
+  assert.deepEqual([available.writes, refused.writes], [[], []]);
+  assert.equal(refused.values.get(presentationStorageKey), oversized);
+});
+
 test('a storage adapter returning a non-string record produces in-memory browser preferences', () => {
   const storage = memory({ version: 1, language: 'ar', theme: 'dark' });
   assert.throws(() => readPresentation(storage.values.get(presentationStorageKey)), /Unsupported presentation storage/);
