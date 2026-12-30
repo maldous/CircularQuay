@@ -144,7 +144,9 @@ export function mountMotion(document) {
     geometryDirty = false;
   }
 
-  function setStory(candidate, activeIndex, complete, refs = { story, prefix: storyPrefix, clauses: storyClauses, alternative: storyAlternative }, live = true) {
+  const liveStory = { story, prefix: storyPrefix, clauses: storyClauses, alternative: storyAlternative };
+
+  function setStory(candidate, activeIndex, complete, refs = liveStory, live = true) {
     const key = `${candidate.id}:${activeIndex}:${complete}`;
     if (live && key === renderedStoryKey) return;
     if (live) renderedStoryKey = key;

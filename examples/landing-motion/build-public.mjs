@@ -63,7 +63,8 @@ export async function buildPublic({ root, assets, canonicalHelpSources, contentT
         bytes: sourceBytes.length,
         sha256: sha256(sourceBytes),
         mime: routeType(file),
-        routes: [...entry.routes].sort(),
+        // Keep per-file aliases in the manifest's locale-independent UTF-16 order.
+        routes: [...entry.routes].sort((left, right) => Number(left > right) - Number(left < right)),
       });
     }
     return {

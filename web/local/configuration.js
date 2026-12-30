@@ -228,7 +228,7 @@ function mountEditor(root, state, hooks, schema, loading) {
     const attrs = `${helpAttr} data-pointer="${h(pointer)}" aria-label="${h(pointer)}"`;
     const removeButton = `<button type="button" class="quiet small-button" data-cfg="remove" data-pointer="${h(pointer)}" aria-label="Remove ${h(pointer)}">Remove</button>`;
     const hint = `<span class="cfg-path">${h(pointer)}${s.format ? ` · ${h(s.format)}` : ''}${s.minimum !== undefined ? ` · min ${s.minimum}` : ''}${s.maximum !== undefined ? ` · max ${s.maximum}` : ''}</span>`;
-    const issue = ownErrors.length ? `<div class="cfg-field-error">${ownErrors.map(h).join('<br>')}</div>` : '';
+    const issue = ownErrors.length ? `<div class="cfg-field-error">${ownErrors.map(error => h(error)).join('<br>')}</div>` : '';
     const typeChoice = typeControl(s, actual, pointer);
     if (collection) {
       const entries = Object.entries(value);

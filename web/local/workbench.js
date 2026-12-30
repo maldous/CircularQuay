@@ -174,7 +174,7 @@ export function workbench(root, state, hooks) {
       if (!currentRows().length) errors.push('Select at least one configured variable.');
       if (errors.length) { data.validated = false; log(`Candidate denied: ${errors.length} validation issue(s); generation ${data.generation} preserved.`); persist(); fail(errors.join(' ')); return; }
       if (action === 'validate') { data.validated = true; log('Local model checks passed: names, references, windows, conflicts and custody requirements. Native/schema/provider checks remain separate.'); persist(); pulse('Local candidate checks passed. No source read, native validation or network request.'); return; }
-      const now = data.evaluation === '' ? NaN : Date.parse(data.evaluation + ':00Z');
+      const now = data.evaluation === '' ? Number.NaN : Date.parse(data.evaluation + ':00Z');
       const outside = currentRows().filter(row => row.required && (now < instant(row.start, row.zone) || now >= instant(row.end, row.zone)));
       if (!Number.isFinite(now) || outside.length) { log('Window denial: no complete required candidate at selected preview time; previous generation preserved.'); persist(); fail(!Number.isFinite(now) ? 'Select a valid preview time in UTC.' : 'Outside availability window at preview time: ' + outside.map(row => row.name).join(', ')); return; }
       if (data.fault !== 'none') {
