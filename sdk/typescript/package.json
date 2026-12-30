@@ -47,6 +47,6 @@
     "cross-spawn": "7.1.1",
     "glob": "14.0.6",
     "hono": "4.13.26",
-    "minimatch": "11.0.10"
+    "minimatch": "11.0.25"
   }
 }
