@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { SITE_HEADER_SLOT } from './render-site-header.mjs';
 
-import { isBuildEntry } from './build-motion-catalog.mjs';
+import { isBuildEntry, runBuildEntry } from './build-motion-catalog.mjs';
 
 export async function renderSitePages(directory, { originValue, check = false } = {}) {
   const origin = originValue ? new URL(originValue) : null;
@@ -46,6 +46,6 @@ export async function renderSitePages(directory, { originValue, check = false } 
   return `${check ? 'Checked' : 'Rendered'} ${Object.keys(outputs).length} static site files.\n`;
 }
 
-if (await isBuildEntry(import.meta.url)) {
+await runBuildEntry(() => isBuildEntry(import.meta.url), async () => {
   process.stdout.write(await renderSitePages(new URL('.', import.meta.url), { originValue: process.env.PUBLIC_SITE_ORIGIN, check: process.argv.includes('--check') }));
-}
+});

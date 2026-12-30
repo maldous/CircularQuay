@@ -26,4 +26,11 @@ function init() {
   document.querySelector('#account-form').addEventListener('submit', event => { event.preventDefault(); const email = document.querySelector('#email'); if (!email.checkValidity()) { email.reportValidity(); return; } document.querySelector('#account-status').textContent = mode === 'create' ? strings().createPending : strings().resetPending; });
   window.addEventListener('localechange', () => { applyLoginLocale(); setMode(mode); renderProviderStatus(); }); applyLoginLocale(); setMode(mode);
 }
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else init();
+export function onDocumentReady(doc, initialise) {
+  if (doc.readyState === 'loading') {
+    doc.addEventListener('DOMContentLoaded', initialise, { once: true });
+  } else {
+    initialise();
+  }
+}
+onDocumentReady(document, init);

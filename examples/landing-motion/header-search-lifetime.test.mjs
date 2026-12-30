@@ -121,10 +121,11 @@ test('the same header mount waits for the form and every required search control
   assertInactive();
   popup.append(status);
 
+  submit.remove();
   mountHeaderSearch();
   assert.equal(form.dataset.searchReady, 'true');
   assert.equal(input.disabled, false);
-  assert.equal(submit.disabled, false);
+  assert.equal(submit.disabled, true);
   assert.equal(popup.hidden, true);
   assert.equal(view.timers.size, 0);
 
@@ -132,4 +133,72 @@ test('the same header mount waits for the form and every required search control
   assert.equal(emptySubmit.defaultPrevented, true);
   assert.equal(status.textContent, '');
   assert.equal(view.location.href, '');
+
+  view.document.body.innerHTML = header;
+  const replacement = view.document.querySelector('form.header-search');
+  const replacementButton = replacement.querySelector('button[type="submit"]');
+  assert.equal(replacementButton.disabled, true);
+  mountHeaderSearch();
+  mountHeaderSearch();
+  assert.equal(replacement.dataset.searchReady, 'true');
+  assert.equal(replacementButton.disabled, false);
+  assert.equal(replacement.querySelector('#site-search').disabled, false);
+});
+
+test('Tab completes an open result once and then leaves normal focus movement alone', async t => {
+  const view = browser(t, { html: header, hash: '#before-search' });
+  const requests = [];
+  globalThis.fetch = publicHelpFetcher(requests);
+  const form = view.document.querySelector('form.header-search');
+  form.querySelector('button[type="submit"]').remove();
+  const { mountHeaderSearch } = await import('./header-search.js?keyboard-without-submit-button');
+  const input = view.document.querySelector('#site-search');
+  const grid = view.document.querySelector('#site-search-results');
+  const status = view.document.querySelector('#site-search-status');
+  const key = (value, shiftKey = false) => view.event(input, 'keydown', { key: value, shiftKey });
+  mountHeaderSearch();
+  assert.equal(input.disabled, false);
+
+  input.focus();
+  input.value = 'TypeScript';
+  view.event(input, 'input');
+  await view.advance(100);
+  await view.until(() => status.textContent.endsWith('suggestions available.'));
+  assert.equal(input.getAttribute('aria-activedescendant'), grid.children[0].id);
+
+  input.value = 'Architecture';
+  view.event(input, 'input');
+  key('ArrowUp');
+  await view.until(() => status.textContent.endsWith('suggestions available.'));
+  const chosen = grid.children[grid.children.length - 1];
+  assert.equal(input.getAttribute('aria-activedescendant'), chosen.id);
+  assert.equal(key('Tab', true).defaultPrevented, undefined);
+  assert.equal(input.value, 'Architecture');
+
+  const title = chosen.querySelector('strong').textContent;
+  assert.equal(key('Tab').defaultPrevented, true);
+  assert.equal(input.value, title);
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+  assert.equal(input.getAttribute('aria-activedescendant'), null);
+  assert.equal(key('Tab').defaultPrevented, undefined);
+  assert.equal(key('F2').defaultPrevented, undefined);
+  assert.equal(input.value, title);
+
+  const unmatched = 'zzownedquerywithoutmatcheszz';
+  input.value = unmatched;
+  view.event(input, 'input');
+  key('ArrowUp');
+  await view.until(() => /No matching/.test(status.textContent));
+  assert.equal(grid.hidden, true);
+  assert.equal(key('Tab').defaultPrevented, undefined);
+  assert.equal(input.value, unmatched);
+
+  input.value = ' ';
+  view.event(input, 'input');
+  key('ArrowDown');
+  assert.equal(status.textContent, '');
+  assert.equal(view.document.querySelector('#site-search-popup').hidden, true);
+  assert.equal(view.location.hash, '#before-search');
+  assert.equal(view.location.href, '');
+  assert.ok(requests.every(({ path }) => !path.includes('TypeScript') && !path.includes(unmatched)));
 });

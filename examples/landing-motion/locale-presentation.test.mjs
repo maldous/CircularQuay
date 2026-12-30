@@ -6,6 +6,23 @@ const storageKey = 'circularquay-motion-language';
 const englishNotice = 'Sign-in isn’t connected in this local design preview.';
 const arabicNotice = 'تسجيل الدخول غير متصل في معاينة التصميم المحلية هذه.';
 
+test('locale readiness runs now for parsed documents and once for a loading document', async t => {
+  browser(t);
+  const { onDocumentReady } = await import('./locale.js?locale-presentation=readiness');
+  const loading = Object.assign(new EventTarget(), { readyState: 'loading' });
+  const ready = Object.assign(new EventTarget(), { readyState: 'interactive' });
+  const calls = [];
+
+  onDocumentReady(loading, () => calls.push('loading'));
+  assert.deepEqual(calls, []);
+  onDocumentReady(ready, () => calls.push('ready'));
+  assert.deepEqual(calls, ['ready']);
+  loading.dispatchEvent(new Event('DOMContentLoaded'));
+  loading.dispatchEvent(new Event('DOMContentLoaded'));
+  ready.dispatchEvent(new Event('DOMContentLoaded'));
+  assert.deepEqual(calls, ['ready', 'loading']);
+});
+
 function selectLocale(view, select, value) {
   select.value = value;
   view.event(select, 'change');
@@ -187,5 +204,40 @@ test('restoring locale refreshes preview copy without writing storage or binding
   assert.deepEqual(view.writes, [[storageKey, 'en']]);
   await view.advance(8000);
   assert.equal(notice.hidden, true);
+  assert.deepEqual(view.sources, []);
+});
+
+test('a replacement preview notice receives the current locale and its own dismissal interval', async t => {
+  const view = browser(t, { html: `
+    <main><select id="language"><option value="en">English</option><option value="ar">العربية</option></select>
+    <button id="login" disabled>Sign-in preview</button><p id="login-status" role="status" hidden></p></main>` });
+  const { document } = view;
+  await import('./locale.js?locale-presentation=replaced-notice');
+  const button = document.querySelector('#login');
+  const first = document.querySelector('#login-status');
+  button.click();
+  assert.equal(first.textContent, englishNotice);
+  await view.advance(4000);
+  first.remove();
+  button.click();
+  assert.equal(view.timers.size, 1);
+
+  const latest = document.createElement('p');
+  latest.id = 'login-status';
+  latest.setAttribute('role', 'status');
+  latest.hidden = true;
+  document.querySelector('main').append(latest);
+  selectLocale(view, document.querySelector('#language'), 'ar');
+  assert.equal(latest.hidden, true);
+
+  button.click();
+  assert.equal(latest.textContent, arabicNotice);
+  assert.equal(latest.hidden, false);
+  assert.equal(view.timers.size, 1);
+  await view.advance(4000);
+  assert.equal(latest.hidden, false);
+  await view.advance(4000);
+  assert.equal(latest.hidden, true);
+  assert.equal(view.timers.size, 0);
   assert.deepEqual(view.sources, []);
 });

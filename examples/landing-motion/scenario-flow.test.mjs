@@ -256,6 +256,33 @@ test('the rotation keeps the secondary selection illustrative when only one mark
   assert.deepEqual(selection['identity-2'], { id: 'illustrative-example', name: 'illustrative example', asset: '' });
 });
 
+test('the rotation keeps the primary order when marks collide and restores distinct cards when available', () => {
+  const first = { id: 'first', name: 'First', asset: 'shared.svg' };
+  const alternate = { id: 'alternate', name: 'Alternate', asset: 'shared.svg' };
+  const alias = { id: 'alias', name: 'Alias', asset: 'shared.svg' };
+  const distinct = { id: 'distinct', name: 'Distinct', asset: 'distinct.svg' };
+  const illustrative = { id: 'illustrative-example', name: 'illustrative example', asset: '' };
+  const pools = { identity: [first, alternate], 'identity-2': [alias] };
+  const next = createVariantRotation({ variantPools: pools, random: () => .99 });
+
+  for (const expected of [first, alternate]) {
+    const collision = next();
+    assert.equal(collision.identity, expected);
+    assert.deepEqual(collision['identity-2'], illustrative);
+  }
+
+  pools.identity = [];
+  const secondaryOnly = next();
+  assert.deepEqual(secondaryOnly.identity, illustrative);
+  assert.equal(secondaryOnly['identity-2'], alias);
+
+  pools.identity = [first, alternate];
+  pools['identity-2'] = [distinct];
+  const recovered = next();
+  assert.equal(recovered.identity, first);
+  assert.equal(recovered['identity-2'], distinct);
+});
+
 test('a queued variant displays the current catalog copy after its pool changes', () => {
   const dropped = { id: 'dropped', name: 'Dropped', asset: 'dropped.svg' };
   const displayed = { id: 'displayed', name: 'Displayed', asset: 'displayed.svg' };

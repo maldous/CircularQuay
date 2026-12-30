@@ -16,6 +16,11 @@ export async function isBuildEntry(moduleURL, entryPath = process.argv[1]) {
   }
 }
 
+// A library import should leave the build callback untouched.
+export async function runBuildEntry(isEntry, build) {
+  if (await isEntry()) await build();
+}
+
 export async function buildMotionCatalog(root, { check = false } = {}) {
   const integrations = JSON.parse(await readFile(path.join(root, 'integrations.json'), 'utf8'));
   const config = JSON.parse(await readFile(path.join(root, 'motion-catalog.config.json'), 'utf8'));
@@ -79,6 +84,5 @@ export async function buildMotionCatalog(root, { check = false } = {}) {
   if (check) { if (await readFile(target, 'utf8') !== output) throw new Error('motion-catalog.js is stale'); } else await writeFile(target, output);
 }
 
-if (await isBuildEntry(import.meta.url)) {
-  await buildMotionCatalog(path.dirname(fileURLToPath(import.meta.url)), { check: process.argv.includes('--check') });
-}
+await runBuildEntry(() => isBuildEntry(import.meta.url), () =>
+  buildMotionCatalog(path.dirname(fileURLToPath(import.meta.url)), { check: process.argv.includes('--check') }));

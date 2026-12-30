@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { readSitePage, SITE_PAGE_FILES } from './render-site-header.mjs';
 import { fileURLToPath } from 'node:url';
+import { runBuildEntry } from './build-motion-catalog.mjs';
 
 export async function buildPublic({ root, assets, canonicalHelpSources, contentTypes }, { check = false, sitePageReader = readSitePage } = {}) {
   const output = resolve(root, '.public-dist');
@@ -106,17 +107,28 @@ export async function buildPublic({ root, assets, canonicalHelpSources, contentT
 
 export async function isPublicBuildEntry(entry = process.argv[1]) {
   if (!entry) return false;
-  try { return await realpath(entry) === await realpath(fileURLToPath(import.meta.url)); }
-  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
-}
-if (await isPublicBuildEntry()) {
-  const previous = process.env.CQ_EXPORT_ROUTE_MAP;
-  process.env.CQ_EXPORT_ROUTE_MAP = '1';
   try {
-    const graph = await import('./server.mjs');
-    process.stdout.write(await buildPublic(graph, { check: process.argv.includes('--check') }));
-  } finally {
-    if (previous === undefined) delete process.env.CQ_EXPORT_ROUTE_MAP;
-    else process.env.CQ_EXPORT_ROUTE_MAP = previous;
+    return await realpath(entry) === await realpath(fileURLToPath(import.meta.url));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return false;
   }
 }
+
+// Prevent preview startup while loading its closed route graph. Keep the
+// caller's setting even when importing or exporting the graph fails.
+export async function withPublicRouteMap(environment, build) {
+  const previous = environment.CQ_EXPORT_ROUTE_MAP;
+  environment.CQ_EXPORT_ROUTE_MAP = '1';
+  try {
+    return await build();
+  } finally {
+    if (previous === undefined) delete environment.CQ_EXPORT_ROUTE_MAP;
+    else environment.CQ_EXPORT_ROUTE_MAP = previous;
+  }
+}
+
+await runBuildEntry(isPublicBuildEntry, () => withPublicRouteMap(process.env, async () => {
+  const graph = await import('./server.mjs');
+  process.stdout.write(await buildPublic(graph, { check: process.argv.includes('--check') }));
+}));

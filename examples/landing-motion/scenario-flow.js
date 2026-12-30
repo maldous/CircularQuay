@@ -138,13 +138,10 @@ export function createVariantRotation({ variantPools = {}, random = Math.random 
     const pending = queueFor(group, items);
     return pending.length ? finish(group, pending, [items.find(item => item.id === pending[0])])[0] : illustrative;
   };
-  const drawPair = (group, primaryPool, secondaryPool) => {
-    const primary = displayable(primaryPool);
-    const secondary = displayable(secondaryPool);
-    const firstOptions = primary.filter(item => secondary.some(other => compatible(item, other)));
-    if (!firstOptions.length) {
-      return primary.length ? [drawOne(group, primary), illustrative] : [illustrative, drawOne(group, secondary)];
-    }
+  const drawUnpaired = (group, primary, secondary) => {
+    return primary.length ? [drawOne(group, primary), illustrative] : [illustrative, drawOne(group, secondary)];
+  };
+  const drawCompatiblePair = (group, firstOptions, secondary) => {
     const secondOptions = secondary.filter(item => firstOptions.some(other => compatible(item, other)));
     const pending = queueFor(group, [...firstOptions, ...secondOptions]);
     const waiting = options => pending.map(id => options.find(item => item.id === id)).filter(Boolean);
@@ -161,6 +158,12 @@ export function createVariantRotation({ variantPools = {}, random = Math.random 
     const selected = pairedTail || findPair(firstWaiting, secondWaiting)
       || findPair(firstWaiting, secondOptions) || findPair(firstOptions, secondWaiting);
     return finish(group, pending, selected);
+  };
+  const drawPair = (group, primaryPool, secondaryPool) => {
+    const primary = displayable(primaryPool);
+    const secondary = displayable(secondaryPool);
+    const firstOptions = primary.filter(item => secondary.some(other => compatible(item, other)));
+    return firstOptions.length ? drawCompatiblePair(group, firstOptions, secondary) : drawUnpaired(group, primary, secondary);
   };
   return function next() {
     const [identity, identity2] = drawPair('identity', variantPools.identity, variantPools['identity-2'] || variantPools.identity);
@@ -188,16 +191,12 @@ function reservationVariant(list, unavailable, measure) {
 }
 function clause(text, references, legs, workloadIndex) { return Object.freeze({ text, references: Object.freeze(references), legs: Object.freeze(legs.map(leg => Object.freeze(leg))), workloadIndex }); }
 function personaPrefix(persona, selection = {}, storyChoice = null) {
-  const context = persona.prefix.replace(/,\s*$/, '');
+  const introduction = storyChoice?.context
+    ? `As ${persona.role} ${storyChoice.context}`
+    : persona.prefix.replace(/,\s*$/, '');
+  const narration = persona.id === 'ai-model' ? 'my human operator needs to' : 'I need to';
   const needs = persona.targets.map(target => selection[target]?.intent || TARGET_INTENTS[target]).join(' and ');
-  if (storyChoice?.context) {
-    return persona.id === 'ai-model'
-      ? `As ${persona.role} ${storyChoice.context}, my human operator needs to ${needs},`
-      : `As ${persona.role} ${storyChoice.context}, I need to ${needs},`;
-  }
-  return persona.id === 'ai-model'
-    ? `${context}, my human operator needs to ${needs},`
-    : `${context}, I need to ${needs},`;
+  return `${introduction}, ${narration} ${needs},`;
 }
 function targetAction(target, variant) {
   const template = variant?.action?.template || variant?.action || TARGET_ACTIONS[target];

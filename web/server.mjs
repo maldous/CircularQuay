@@ -22,19 +22,17 @@ const listeners = new Set();
 const maximumAssetBytes = 4 * 1024 * 1024;
 const maximumReloadListeners = 32;
 
-function acceptsBrotliEncoding(header) {
+function positiveQuality(parameter) {
+  const weight = /^q=(0(?:\.[0-9]{1,3})?|1(?:\.0{1,3})?)$/i.exec(parameter.trim());
+  return weight !== null && Number(weight[1]) > 0;
+}
+
+export function acceptsBrotliEncoding(header) {
   return String(header || '').split(',').some(encoding => {
     const [coding, ...parameters] = encoding.trim().split(';');
     if (coding.toLowerCase() !== 'br' || parameters.length > 1) return false;
-    if (!parameters.length) return true;
-    const quality = parameters[0].trim();
-    if (quality.slice(0, 2).toLowerCase() !== 'q=') return false;
-    const value = quality.slice(2);
-    if (value === '0' || value === '1') return value === '1';
-    const [whole, fraction, ...rest] = value.split('.');
-    if (rest.length || !fraction || fraction.length > 3) return false;
-    if (whole === '0') return /^[0-9]{1,3}$/.test(fraction) && /[1-9]/.test(fraction);
-    return whole === '1' && /^0{1,3}$/.test(fraction);
+    // No weight means the client accepts the coding at its default quality.
+    return parameters.every(positiveQuality);
   });
 }
 
@@ -268,32 +266,41 @@ export function createPreview(plane, sourceRoot = root) {
       response.end(`<!doctype html><html lang="en" data-theme="system"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title lang="en">CircularQuay · ${plane === 'local' ? 'Local client' : 'Managed service demo'}</title><link rel="icon" type="image/svg+xml" href="/logo-light.svg"><script src="/presentation-bootstrap.js"></script><link rel="stylesheet" href="/style.css"><link rel="modulepreload" href="/presentation.js"><link rel="modulepreload" href="/presentation-preferences.js"><script type="module" src="/presentation-entry.js"></script></head><body><div id="app"></div><script type="module" src="/${plane}/entry.js"></script></body></html>`);
       return;
     }
-    // Serving roots are explicit and disjoint: no repository browsing or local-client module on remote.
-    if (!shared.has(name) && !assets[plane].has(name)) return reject(404);
-    try {
-      const immutableHelp = /^help\/generated\/.+-[a-f0-9]{64}\.json$/.test(name);
-      const encoding = request.headers['accept-encoding'];
-      const helpEncodings = immutableHelp ? negotiateImmutableHelp(encoding) : null;
-      const acceptsBrotli = helpEncodings ? helpEncodings.brotli : acceptsBrotliEncoding(encoding);
-      if (immutableHelp) headers.Vary = 'Accept-Encoding';
-      let bytes = immutableHelp && acceptsBrotli
-        ? await readTrustedAsset(directory, name + '.br', { allowMissingLeaf: true }) : null;
-      if (bytes) headers['Content-Encoding'] = 'br';
-      else bytes = await readTrustedAsset(directory, name);
-      if (!bytes) return reject(404);
-      if (helpEncodings && !headers['Content-Encoding'] && !helpEncodings.identity) return reject(406);
-      if (/\.(?:js|css)$/.test(name) && bytes.length >= 1024) {
-        headers.Vary = 'Accept-Encoding';
-        if (acceptsBrotli) {
-          const encoded = await encodedAsset(bytes);
-          if (encoded) { bytes = encoded; headers['Content-Encoding'] = 'br'; }
-        }
-      }
-      if (immutableHelp) headers['Cache-Control'] = 'public, max-age=31536000, immutable';
-      response.writeHead(200, { ...headers, 'Content-Type': previewContentType(name) });
-      response.end(request.method === 'HEAD' ? undefined : bytes);
-    } catch { reject(404); }
+    return respondWithPreviewAsset(request, response, {
+      directory, plane, name, headers, reject, encodedAsset,
+    });
   });
+}
+
+async function respondWithPreviewAsset(request, response, {
+  directory, plane, name, headers, reject, encodedAsset,
+}) {
+  // Serving roots are explicit and disjoint: no repository browsing or local-client module on remote.
+  if (!shared.has(name) && !assets[plane].has(name)) return reject(404);
+  try {
+    const immutableHelp = /^help\/generated\/.+-[a-f0-9]{64}\.json$/.test(name);
+    const encoding = request.headers['accept-encoding'];
+    const helpEncodings = immutableHelp ? negotiateImmutableHelp(encoding) : null;
+    const acceptsBrotli = helpEncodings ? helpEncodings.brotli : acceptsBrotliEncoding(encoding);
+    if (immutableHelp) headers.Vary = 'Accept-Encoding';
+    const compressed = immutableHelp && acceptsBrotli
+      ? readTrustedAsset(directory, name + '.br', { allowMissingLeaf: true }) : null;
+    let bytes = await compressed;
+    if (bytes) headers['Content-Encoding'] = 'br';
+    else bytes = await readTrustedAsset(directory, name);
+    if (!bytes) return reject(404);
+    if (helpEncodings && !headers['Content-Encoding'] && !helpEncodings.identity) return reject(406);
+    if (/\.(?:js|css)$/.test(name) && bytes.length >= 1024) {
+      headers.Vary = 'Accept-Encoding';
+      if (acceptsBrotli) {
+        const encoded = await encodedAsset(bytes);
+        if (encoded) { bytes = encoded; headers['Content-Encoding'] = 'br'; }
+      }
+    }
+    if (immutableHelp) headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+    response.writeHead(200, { ...headers, 'Content-Type': previewContentType(name) });
+    response.end(request.method === 'HEAD' ? undefined : bytes);
+  } catch { reject(404); }
 }
 
 // The direct CLI retains its two fixed loopback ports. Library callers can
@@ -315,7 +322,7 @@ export function startDevelopmentPreview({ sourceRoot = root, ports = [5180, 5181
   const close = () => {
     if (closed) return;
     closed = true;
-    for (const response of listeners) response.end();
+    listeners.forEach(response => response.end());
     servers.forEach(server => server.close());
     watcher.close();
     clearTimeout(reloadTimer);

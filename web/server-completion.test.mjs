@@ -9,7 +9,19 @@ import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { helpAssetPaths } from './help/assets.js';
-import { createAssetEncoder, createPreview, readBoundedAsset, requestURL, reloadablePath, runDevelopmentPreviewEntry } from './server.mjs';
+import { acceptsBrotliEncoding, createAssetEncoder, createPreview, readBoundedAsset, requestURL, reloadablePath, runDevelopmentPreviewEntry } from './server.mjs';
+
+test('preview Brotli preference requires an explicit positive valid weight', () => {
+  for (const header of ['br', 'BR; Q=1', 'br;q=0.001', 'br;q=0.50', 'br;q=1.000', 'gzip, br;q=0.1']) {
+    assert.equal(acceptsBrotliEncoding(header), true, header);
+  }
+  for (const header of [undefined, '*', 'gzip', 'br;q=0', 'br;q=0.000', 'br;q=0.', 'br;q=.5',
+    'br;q=00.1', 'br;q=0.0001', 'br;q=1.001', 'br;q=1.0000', 'br;q=2',
+    'br;q=1;q=1', 'br;level=1', 'br ;q=1', 'br;q= 1']) {
+    assert.equal(acceptsBrotliEncoding(header), false, header);
+  }
+});
+
 class Response extends Writable { constructor() { super(); this.chunks = []; } _write(bytes, _encoding, callback) { this.chunks.push(Buffer.from(bytes)); callback(); } writeHead(status, headers) { this.status = status; this.headers = headers; } get body() { return Buffer.concat(this.chunks); } }
 async function owned(t) { const root = await mkdtemp(path.join(os.tmpdir(), 'cq-preview-owned-')); t.after(() => rm(root, { recursive: true, force: true })); await mkdir(path.join(root, 'local')); return root; }
 async function request(server, url = '/', method = 'GET', headers = {}) { const req = Object.assign(new EventEmitter(), { url, method, headers }); const res = new Response(); await server.listeners('request')[0](req, res); return { req, res }; }

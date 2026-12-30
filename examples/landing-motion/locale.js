@@ -94,26 +94,36 @@ export function restorePreviewLocale() {
   applyLocale(readLocale(), false);
 }
 
+function withPreviewControl(control, setup) {
+  if (control) setup(control);
+}
+
 function initialise() {
   const select = document.querySelector('#language');
   restorePreviewLocale();
-  select?.addEventListener('change', event => applyLocale(normaliseLocale(event.currentTarget.value), true));
+  withPreviewControl(select, control => {
+    control.addEventListener('change', event => applyLocale(normaliseLocale(event.currentTarget.value), true));
+  });
 
-  const login = document.querySelector('#login');
-  const status = document.querySelector('#login-status');
-  let timer;
-  if (login) {
-    login.disabled = false;
-    login.addEventListener('click', () => {
-      if (status) {
-        status.textContent = copy[normaliseLocale(document.documentElement.lang)].loginStatus;
-        status.hidden = false;
-        clearTimeout(timer);
-        timer = setTimeout(() => { status.hidden = true; }, 8000);
-      }
+  withPreviewControl(document.querySelector('#login'), control => {
+    let timer;
+    control.disabled = false;
+    control.addEventListener('click', () => {
+      const status = document.querySelector('#login-status');
+      if (!status) return;
+      status.textContent = copy[normaliseLocale(document.documentElement.lang)].loginStatus;
+      status.hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => { status.hidden = true; }, 8000);
     });
-  }
+  });
 }
 
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialise, { once: true });
-else initialise();
+export function onDocumentReady(doc, initialise) {
+  if (doc.readyState === 'loading') {
+    doc.addEventListener('DOMContentLoaded', initialise, { once: true });
+  } else {
+    initialise();
+  }
+}
+onDocumentReady(document, initialise);

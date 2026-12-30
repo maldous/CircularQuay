@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { browser } from '../../web/coverage-dom-fixture.test.mjs';
+import { createStoryReferenceMatcher, mountMotion, watchStoryFonts } from './motion.js';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 function size(width, height) {
   return { left: 0, top: 0, right: width, bottom: height, width, height };
 }
 
-async function motionFixture(t, name) {
+async function motionFixture(t) {
   const view = browser(t, { html });
   const document = view.document;
   const root = document.documentElement;
@@ -22,17 +23,18 @@ async function motionFixture(t, name) {
     view.event(document, 'visibilitychange');
   });
   t.mock.method(Math, 'random', () => 0.23);
-  const motion = await import(`./motion.js?story-reference=${name}`);
+  mountMotion(document);
+  await view.drain();
   await view.frame(0);
   await view.frame(16);
   assert.equal(root.dataset.layoutReady, 'true');
-  return { view, motion, root, ecosystem };
+  return { view, root, ecosystem };
 }
 
 test('story reference matching preserves the longest product name across case and punctuation', async t => {
-  const { motion, view } = await motionFixture(t, 'matching');
+  const { view } = await motionFixture(t);
   const names = Object.freeze(['AWS', 'Google Drive', 'AWS IAM', 'AWS IAM Identity Center']);
-  const match = motion.createStoryReferenceMatcher(names);
+  const match = createStoryReferenceMatcher(names);
   const words = ['Open', '“AWS', 'IAM', 'Identity', 'Center,”', 'then', '(Google', 'Drive).'];
   assert.deepEqual(match(words, 1), ['aws', 'iam', 'identity', 'center']);
   assert.deepEqual(match(words, 6), ['google', 'drive']);
@@ -40,7 +42,7 @@ test('story reference matching preserves the longest product name across case an
   assert.deepEqual(match(['aws', 'service'], 0), ['aws']);
   assert.equal(match(words, 2), undefined);
   assert.equal(match(['AWSome'], 0), undefined);
-  assert.equal(motion.createStoryReferenceMatcher([])(words, 1), undefined);
+  assert.equal(createStoryReferenceMatcher([])(words, 1), undefined);
 
   const products = view.document.querySelectorAll('.story-product');
   assert.ok(products.length > 0);
@@ -54,7 +56,7 @@ test('story reference matching preserves the longest product name across case an
 });
 
 test('a layout resize updates paths immediately offscreen and on the next frame during playback', async t => {
-  const { view, root, ecosystem } = await motionFixture(t, 'resize');
+  const { view, root, ecosystem } = await motionFixture(t);
   const svg = view.document.querySelector('.journey-connections');
   const session = root.dataset.session;
   assert.equal(svg.getAttribute('viewBox'), '0 0 1000 600');
@@ -87,7 +89,7 @@ test('a layout resize updates paths immediately offscreen and on the next frame 
 });
 
 test('the motion font watcher waits for the available font set and refreshes only on completion', async t => {
-  const { view, motion } = await motionFixture(t, 'fonts');
+  const { view } = await motionFixture(t);
   const fonts = new EventTarget();
   const readiness = Promise.withResolvers();
   fonts.ready = readiness.promise;
@@ -95,8 +97,8 @@ test('the motion font watcher waits for the available font set and refreshes onl
   const refreshes = [];
   const refresh = event => refreshes.push(event.type);
 
-  assert.equal(motion.watchStoryFonts(undefined, refresh), undefined);
-  const ready = motion.watchStoryFonts(fonts, refresh);
+  assert.equal(watchStoryFonts(undefined, refresh), undefined);
+  const ready = watchStoryFonts(fonts, refresh);
   assert.equal(ready, readiness.promise);
   fonts.dispatchEvent(new Event('loading'));
   fonts.dispatchEvent(new Event('loadingerror'));
@@ -109,7 +111,7 @@ test('the motion font watcher waits for the available font set and refreshes onl
 });
 
 test('already-loaded incoming story icons finish the handoff before playback resumes', async t => {
-  const { view, root } = await motionFixture(t, 'cached-icons');
+  const { view, root } = await motionFixture(t);
   const story = view.document.querySelector('#session-story');
   const initial = root.dataset.session;
   view.observers.intersection[0].callback([{ isIntersecting: true }]);

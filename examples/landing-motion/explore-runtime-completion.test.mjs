@@ -9,6 +9,24 @@ import { createScenarioSession, storyReservationSessions, createOptionalSchedule
 
 let sequence = 0;
 const markup = '<main id="main"><div id="article"><div id="document-content"></div><p id="document-status"></p></div><div id="document-list"></div><div id="contents-list"></div><a id="topics-back"></a><a id="mobile-topic-link"></a><p id="rail-revision"></p><p id="revision-stamp"></p><a id="repository-link"></a></main>';
+test('compact Explore renders in its own view and leaves views without a menu alone', async t => {
+  const { document } = browser(t, { html: '<section data-explore-menu></section>' });
+  const { renderLandingExplore } = await import('./landing-explore.js');
+  const link = root => root.querySelector('a[href="/explore#doc=readme&part=part-1"]');
+  assert.ok(link(document.querySelector('[data-explore-menu]')));
+
+  const otherView = document.createElement('section');
+  otherView.innerHTML = '<p>Other preview content</p>';
+  renderLandingExplore(otherView);
+  assert.equal(otherView.textContent, 'Other preview content');
+  assert.equal(link(otherView), null);
+
+  otherView.innerHTML = '<p>Other preview content</p><div data-explore-menu></div>';
+  renderLandingExplore(otherView);
+  assert.equal(otherView.querySelector('p').textContent, 'Other preview content');
+  assert.ok(link(otherView.querySelector('[data-explore-menu]')));
+});
+
 test('actual documentation reader traverses complete snapshot, recovery, groups, cache and anchors with no remote fetch', async t => {
   const x = browser(t, { html: markup, hash: '' }); await import(`./explore.js?owned-reader=${++sequence}`);
   const root = x.document.querySelector('#main'), content = x.document.querySelector('#document-content'); assert.equal(root.dataset.view, 'home'); assert.match(content.textContent, /Explore CircularQuay/);
@@ -18,6 +36,7 @@ test('actual documentation reader traverses complete snapshot, recovery, groups,
     await x.until(() => x.document.querySelector('#document-status').hidden); assert.equal(root.dataset.view, 'document'); assert.ok(content.querySelector('h1')); assert.match(content.querySelector('.document-provenance a').href, /github\.com/); await x.frame(1);
   }
   x.location.hash = '#doc=not-a-document&part=not-a-part'; x.event(x.window, 'hashchange'); await x.until(() => !!content.querySelector('.document-recovery')); assert.match(content.textContent, /nearest available/);
+  assert.equal(x.document.querySelector('#document-list [aria-current="page"]').textContent, documentation.documents[0].title);
   x.location.hash = '#doc=' + documentation.documents[0].id; x.event(x.window, 'hashchange'); x.location.hash = '#group=unknown'; x.event(x.window, 'hashchange'); await x.drain(); assert.equal(root.dataset.view, 'home'); assert.equal(x.sources.length, 0);
 });
 

@@ -25,12 +25,21 @@ function documentProvenance(item) {
 
 function route() {
   const query = new URLSearchParams(location.hash.slice(1));
-  const group = navigationGroups.find(item => item.id === query.get('group'));
   const requested = query.get('doc');
-  if (!requested) return group ? { type: 'group', group } : { type: 'home' };
-  const document = documentation.documents.find(item => item.id === requested) || documentation.documents[0];
-  const part = document.parts.find(item => item.id === query.get('part')) || document.parts[0];
-  return { type: 'document', document, part, group: groupForDocument(document.id), anchor: query.get('anchor') || '', recovery: document.id !== requested || (query.get('part') && part.id !== query.get('part')) };
+  return requested ? documentRoute(query, requested) : overviewRoute(query.get('group'));
+}
+
+function overviewRoute(requested) {
+  const group = navigationGroups.find(item => item.id === requested);
+  return group ? { type: 'group', group } : { type: 'home' };
+}
+
+function documentRoute(query, requested) {
+  const matched = documentation.documents.find(item => item.id === requested);
+  const document = matched ?? documentation.documents[0];
+  const requestedPart = query.get('part');
+  const part = document.parts.find(item => item.id === requestedPart) || document.parts[0];
+  return { type: 'document', document, part, group: groupForDocument(document.id), anchor: query.get('anchor') || '', recovery: document.id !== requested || (requestedPart && part.id !== requestedPart) };
 }
 function setMode(mode) { shell.dataset.view = mode; }
 function resetReader() { content.hidden = false; status.hidden = true; contentsList.replaceChildren(); }

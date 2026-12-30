@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
-import { isBuildEntry } from './build-motion-catalog.mjs';
+import { isBuildEntry, runBuildEntry } from './build-motion-catalog.mjs';
 
 export function providerChoices(markup) {
   return markup.split('</button>').flatMap(fragment => {
@@ -73,6 +73,6 @@ export async function validateIntegrations(directory) {
   return `${inventory.total} catalog entries/${inventory.assets.size} SVGs, 30 login providers verified.\n`;
 }
 
-if (await isBuildEntry(import.meta.url)) {
+await runBuildEntry(() => isBuildEntry(import.meta.url), async () => {
   process.stdout.write(await validateIntegrations(new URL('.', import.meta.url)));
-}
+});

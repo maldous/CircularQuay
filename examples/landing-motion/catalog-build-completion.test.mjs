@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { buildMotionCatalog, isBuildEntry } from './build-motion-catalog.mjs';
+import { buildMotionCatalog, isBuildEntry, runBuildEntry } from './build-motion-catalog.mjs';
 import { integrationAttribute, providerChoices, validateIntegrations } from './render-integrations.mjs';
 import { renderSitePages } from './render-site-pages.mjs';
 
@@ -301,4 +301,20 @@ test('offline static entry points validate tracked inputs and preserve their out
     assert.equal(stderr, '');
     assert.deepEqual(await readFile(target), before);
   }
+});
+
+test('static build dispatch skips import and starts the matching owned entry', async (t) => {
+  const owned = await ownedDirectory(t);
+  const entry = path.join(owned.root, 'build.mjs');
+  const importer = path.join(owned.root, 'importer.mjs');
+  await writeFile(entry, '');
+  await writeFile(importer, '');
+  const module = pathToFileURL(entry);
+  const calls = [];
+  const build = async () => { calls.push('built'); };
+
+  await runBuildEntry(() => isBuildEntry(module, importer), build);
+  assert.deepEqual(calls, []);
+  await runBuildEntry(() => isBuildEntry(module, entry), build);
+  assert.deepEqual(calls, ['built']);
 });

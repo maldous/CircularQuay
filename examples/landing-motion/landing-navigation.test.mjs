@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGestureController, isAtDocumentTop, isIgnoredGestureTarget, isUpwardSwipe, isUpwardWheel } from './landing-navigation.js';
+import { browser } from '../../web/coverage-dom-fixture.test.mjs';
+import { createGestureController, installLandingNavigation, isAtDocumentTop, isIgnoredGestureTarget, isUpwardSwipe, isUpwardWheel } from './landing-navigation.js';
 
 const point = (x, y) => ({ clientX: x, clientY: y });
 const plainTarget = { closest: () => null };
@@ -92,4 +93,38 @@ test('opens Explore only after accumulated wheel intent and resets stale accumul
   gestures.onWheel({ target: plainTarget, deltaX: 0, deltaY: -40, ctrlKey: false });
   assert.deepEqual(paths, ['/explore']);
   assert.ok(cleared.includes('owned-timer'));
+});
+
+test('a single strong upward wheel movement navigates only when it is an ordinary gesture', () => {
+  const { paths, gestures } = controller();
+  const pageWheel = { target: plainTarget, deltaX: 0, deltaY: -92 };
+  gestures.onWheel({ ...pageWheel, ctrlKey: true });
+  assert.deepEqual(paths, []);
+  gestures.onWheel({ ...pageWheel, target: linkTarget });
+  gestures.onWheel({ ...pageWheel, deltaY: 92 });
+  assert.deepEqual(paths, []);
+  gestures.onWheel(pageWheel);
+  assert.deepEqual(paths, ['/explore']);
+  gestures.onWheel(pageWheel);
+  assert.deepEqual(paths, ['/explore']);
+});
+
+test('the landing installer is inert without a document and binds each live page only once', t => {
+  assert.equal(typeof globalThis.document, 'undefined');
+  assert.doesNotThrow(installLandingNavigation);
+
+  const view = browser(t, { html: '<main id="surface"></main>' });
+  const page = view.document;
+  const listener = t.mock.method(page, 'addEventListener');
+  const prompts = [];
+  view.location.assign = path => prompts.push(path);
+  installLandingNavigation();
+  installLandingNavigation();
+  const registrations = listener.mock.calls.map(({ arguments: [name, , options] }) => [name, options]);
+  assert.deepEqual(registrations, ['touchstart', 'touchend', 'touchcancel', 'wheel'].map(name => [name, { passive: true }]));
+
+  const surface = page.querySelector('#surface');
+  view.event(page, 'wheel', { target: surface, deltaY: -95 });
+  view.event(page, 'wheel', { target: surface, deltaY: -95 });
+  assert.deepEqual(prompts, ['/explore']);
 });

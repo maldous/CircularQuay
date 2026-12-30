@@ -43,6 +43,13 @@ export function createGestureController({
     navigate?.(explorePath);
   };
 
+  const accumulateWheel = deltaY => {
+    wheelDistance -= deltaY;
+    clearTimer(wheelReset);
+    wheelReset = schedule(resetWheel, 240);
+    if (wheelDistance >= wheelThreshold) openExplore();
+  };
+
   return {
     onTouchStart(event) {
       if (event.touches.length !== 1 || !mayNavigate(event.target)) {
@@ -68,18 +75,24 @@ export function createGestureController({
         resetWheel();
         return;
       }
-      wheelDistance += -event.deltaY;
-      clearTimer(wheelReset);
-      wheelReset = schedule(resetWheel, 240);
-      if (wheelDistance >= wheelThreshold) openExplore();
+      accumulateWheel(event.deltaY);
     },
   };
 }
 
-if (typeof document !== 'undefined') {
+const installedDocuments = new WeakSet();
+
+// The browser entry and callers restoring a landing view share one installer.
+// Importing the controller from a host without a document does not bind events.
+export function installLandingNavigation() {
+  const page = globalThis.document;
+  if (!page || installedDocuments.has(page)) return;
   const gestures = createGestureController({ navigate: path => window.location.assign(path) });
-  document.addEventListener('touchstart', gestures.onTouchStart, { passive: true });
-  document.addEventListener('touchend', gestures.onTouchEnd, { passive: true });
-  document.addEventListener('touchcancel', gestures.onTouchCancel, { passive: true });
-  document.addEventListener('wheel', gestures.onWheel, { passive: true });
+  page.addEventListener('touchstart', gestures.onTouchStart, { passive: true });
+  page.addEventListener('touchend', gestures.onTouchEnd, { passive: true });
+  page.addEventListener('touchcancel', gestures.onTouchCancel, { passive: true });
+  page.addEventListener('wheel', gestures.onWheel, { passive: true });
+  installedDocuments.add(page);
 }
+
+installLandingNavigation();

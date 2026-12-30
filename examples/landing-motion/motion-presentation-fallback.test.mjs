@@ -96,12 +96,12 @@ function assertUnconfiguredNode(document, selector, label) {
   assert.equal(node.querySelector('[data-icon-current]').src, '');
 }
 
-function refuseNextPreviewImage() {
-  const PreviewImage = globalThis.Image;
+function refuseNextPreviewImage(window) {
+  const PreviewImage = window.Image;
   let refused = false;
-  globalThis.Image = class {
+  window.Image = class {
     constructor() {
-      globalThis.Image = PreviewImage;
+      window.Image = PreviewImage;
       refused = true;
       throw new Error('Synthetic preview image setup failure');
     }
@@ -113,7 +113,6 @@ test('motion starts without an intersection observer and renders finite axis-ali
   const x = browser(t, { html: scene });
   const { document, window } = x;
   delete window.IntersectionObserver;
-  delete globalThis.IntersectionObserver;
   configureGeometry(document);
   const { identity, valid } = useMarkupVariants(t, document);
   const identityPath = document.querySelector('[data-route="identity"]');
@@ -162,7 +161,7 @@ test('motion starts without an intersection observer and renders finite axis-ali
   assert.equal(document.querySelector('.journey-connections').getAttribute('viewBox'), '0 0 1100 600');
 
   const beforeReduced = document.documentElement.dataset.session;
-  const reducedImageRefused = refuseNextPreviewImage();
+  const reducedImageRefused = refuseNextPreviewImage(window);
   document.documentElement.dataset.reducedMotion = 'true';
   x.event(window, 'appearance:reduced-motion');
   await x.drain();
@@ -183,12 +182,22 @@ test('motion starts without an intersection observer and renders finite axis-ali
   assert.equal(document.documentElement.dataset.playing, 'true');
 
   const beforeTransition = document.documentElement.dataset.session;
-  const queuedImageRefused = refuseNextPreviewImage();
+  const queuedImageRefused = refuseNextPreviewImage(window);
   await x.frame(240);
   await x.frame(100000);
   assert.equal(queuedImageRefused(), true);
   assert.equal(document.documentElement.dataset.session, beforeTransition);
-  assert.equal(document.querySelector('#session-story').classList.contains('is-transitioning'), false);
+  const storyElement = document.querySelector('#session-story');
+  assert.equal(storyElement.classList.contains('is-transitioning'), false);
+  assert.equal(document.documentElement.dataset.playing, 'true');
+  assert.equal(x.frames.size, 1);
+
+  // Once image setup recovers, the next frame must be able to finish a handoff.
+  await x.frame(100016);
+  await x.advance(460);
+  await x.advance(220);
+  assert.notEqual(document.documentElement.dataset.session, beforeTransition);
+  assert.equal(storyElement.classList.contains('is-transitioning'), false);
   assert.equal(document.documentElement.dataset.playing, 'true');
   assert.equal(x.frames.size, 1);
 });
@@ -201,7 +210,8 @@ test('an appearance change during font readiness waits, and a failed font wait r
   const fonts = Promise.withResolvers();
   x.document.fonts.ready = fonts.promise;
   root.dataset.layoutReady = 'false';
-  await import('./motion.js?font-readiness');
+  const { mountMotion } = await import('./motion.js');
+  mountMotion(x.document);
 
   root.dataset.reducedMotion = 'true';
   x.event(x.window, 'appearance:reduced-motion');
@@ -227,7 +237,8 @@ test('a hidden landing page applies reduced motion during startup and waits for 
   document.fonts.ready = fonts.promise;
   document.hidden = true;
   configureGeometry(document);
-  await import('./motion.js?hidden-startup');
+  const { mountMotion } = await import('./motion.js');
+  mountMotion(document);
   const visibility = isIntersecting => x.observers.intersection[0].callback([{ isIntersecting }]);
 
   visibility(true);
